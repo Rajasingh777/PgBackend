@@ -1,0 +1,95 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MinLength,
+} from 'class-validator';
+
+export class BootstrapRootDto {
+  @ApiProperty({ example: 'root@staysphere.in' })
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({ example: 'Platform Root Owner' })
+  @IsString()
+  @IsNotEmpty()
+  fullName!: string;
+
+  @ApiProperty({ minLength: 10, example: 'RootPass@12345' })
+  @IsString()
+  @MinLength(10)
+  password!: string;
+}
+
+export class CreateTenantDto {
+  @ApiProperty({ example: 'Urban Stay' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiProperty({ example: 'urban-stay' })
+  @IsString()
+  @Matches(/^[a-z0-9-]+$/)
+  slug!: string;
+
+  @ApiProperty({ example: 'owner@urbanstay.in' })
+  @IsEmail()
+  ownerEmail!: string;
+
+  @ApiProperty({ example: 'Amit Verma' })
+  @IsString()
+  @IsNotEmpty()
+  ownerFullName!: string;
+
+  @ApiPropertyOptional({ example: '+919811112222' })
+  @IsOptional()
+  @IsString()
+  ownerPhone?: string;
+
+  @ApiProperty({ minLength: 8, example: 'OwnerPass@123' })
+  @IsString()
+  @MinLength(8)
+  ownerPassword!: string;
+
+  @ApiProperty({
+    enum: ['STARTER', 'GROWTH', 'BUSINESS', 'ENTERPRISE'],
+    example: 'BUSINESS',
+  })
+  @IsIn(['STARTER', 'GROWTH', 'BUSINESS', 'ENTERPRISE'])
+  planCode!: string;
+
+  @ApiProperty({
+    enum: ['TRIAL', 'ACTIVE'],
+    default: 'ACTIVE',
+  })
+  @IsIn(['TRIAL', 'ACTIVE'])
+  subscriptionStatus!: string;
+
+  @ApiProperty({ example: 'New customer onboarding via Root Admin' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class UpdateTenantStatusDto {
+  @ApiProperty({ enum: ['CREATED', 'ACTIVE', 'SUSPENDED', 'CANCELLED'] })
+  @IsIn(['CREATED', 'ACTIVE', 'SUSPENDED', 'CANCELLED'])
+  status!: string;
+
+  @ApiProperty({ example: 'Non-payment suspension or reactivation' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class TenantAuditQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  tenantId?: string;
+}
