@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,8 +10,13 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../../database/database.service';
 import {
   BootstrapRootDto,
+  CreatePlatformUserDto,
+  CreateSubscriptionInvoiceDto,
   CreateTenantDto,
+  RecordSubscriptionPaymentDto,
+  SetPlanFeaturesDto,
   UpdatePlatformSettingDto,
+  UpdatePlatformUserStatusDto,
   UpdateSubscriptionStatusDto,
   UpdateTenantStatusDto,
   UpsertSubscriptionPlanDto,
@@ -76,7 +82,8 @@ export class PlatformService {
            (SELECT count(*)::int FROM tenants WHERE status = 'ACTIVE') AS active_tenants,
            (SELECT count(*)::int FROM properties WHERE deleted_at IS NULL) AS total_properties,
            (SELECT count(*)::int FROM beds WHERE status <> 'RETIRED') AS total_beds,
-           (SELECT count(*)::int FROM residents WHERE deleted_at IS NULL) AS total_residents`,
+           (SELECT count(*)::int FROM residents WHERE deleted_at IS NULL) AS total_residents,
+           (SELECT coalesce(sum(amount), 0)::numeric(12,2) FROM subscription_payments WHERE status = 'SUCCESS') AS total_subscription_revenue`,
       );
 
       await client.query(
@@ -156,6 +163,38 @@ export class PlatformService {
       }
       const planId = planRes.rows[0].id;
 
+      let ownerUserId: string;
+      const existingUser = await client.query<{ id: string }>(
+        `SELECT id FROM users WHERE email = $1`,
+        [dto.ownerEmail],
+      );
+      if (existingUser.rows.length > 0) {
+        ownerUserId = existingUser.rows[0].id;
+        // SRS 2.2 Restriction: Root Platform Owner cannot be assigned to ordinary PG operations
+        const isPlat = await client.query(
+          `SELECT id FROM platform_users WHERE user_id = $1`,
+          [ownerUserId],
+        );
+        if (isPlat.rows.length > 0) {
+          throw new ForbiddenException(
+            'Platform user cannot be assigned as an organization owner or employee',
+          );
+        }
+      } else {
+        const userRes = await client.query<{ id: string }>(
+          `INSERT INTO users (email, phone, password_hash, status, email_verified_at)
+           VALUES ($1, $2, $3, 'ACTIVE', now())
+           RETURNING id`,
+          [dto.ownerEmail, dto.ownerPhone ?? null, passwordHash],
+        );
+        ownerUserId = userRes.rows[0].id;
+
+        await client.query(
+          `INSERT INTO user_profiles (user_id, full_name) VALUES ($1, $2)`,
+          [ownerUserId, dto.ownerFullName],
+        );
+      }
+
       const tenantRes = await client.query<{ id: string }>(
         `INSERT INTO tenants (name, slug, status)
          VALUES ($1, $2, 'ACTIVE')
@@ -173,28 +212,6 @@ export class PlatformService {
          VALUES ($1, $2, $3, now())`,
         [tenantId, planId, dto.subscriptionStatus],
       );
-
-      let ownerUserId: string;
-      const existingUser = await client.query<{ id: string }>(
-        `SELECT id FROM users WHERE email = $1`,
-        [dto.ownerEmail],
-      );
-      if (existingUser.rows.length > 0) {
-        ownerUserId = existingUser.rows[0].id;
-      } else {
-        const userRes = await client.query<{ id: string }>(
-          `INSERT INTO users (email, phone, password_hash, status, email_verified_at)
-           VALUES ($1, $2, $3, 'ACTIVE', now())
-           RETURNING id`,
-          [dto.ownerEmail, dto.ownerPhone ?? null, passwordHash],
-        );
-        ownerUserId = userRes.rows[0].id;
-
-        await client.query(
-          `INSERT INTO user_profiles (user_id, full_name) VALUES ($1, $2)`,
-          [ownerUserId, dto.ownerFullName],
-        );
-      }
 
       await client.query(
         `INSERT INTO tenant_memberships (tenant_id, user_id, is_owner, status)
@@ -293,6 +310,41 @@ export class PlatformService {
     });
   }
 
+  async setPlanFeatures(
+    platformUserId: string,
+    planId: string,
+    dto: SetPlanFeaturesDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const planRes = await client.query(
+        `SELECT id FROM subscription_plans WHERE id = $1`,
+        [planId],
+      );
+      if (planRes.rows.length === 0) {
+        throw new NotFoundException('Subscription plan not found');
+      }
+
+      for (const f of dto.features) {
+        await client.query(
+          `INSERT INTO plan_features (plan_id, feature_key, enabled, limit_value)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (plan_id, feature_key) DO UPDATE
+             SET enabled = EXCLUDED.enabled, limit_value = EXCLUDED.limit_value`,
+          [planId, f.featureKey, f.enabled, f.limitValue ?? null],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.plan_features.update', 'subscription_plans', $2, $3, $4, $5)`,
+        [platformUserId, planId, dto.reason, uuidv4(), ip ?? null],
+      );
+
+      return { planId, features: dto.features };
+    });
+  }
+
   async listSubscriptions(platformUserId: string, ip?: string) {
     return this.db.withPlatform(async (client) => {
       const res = await client.query(
@@ -339,6 +391,199 @@ export class PlatformService {
           uuidv4(),
           ip ?? null,
         ],
+      );
+
+      return res.rows[0];
+    });
+  }
+
+  async createSubscriptionInvoice(
+    platformUserId: string,
+    dto: CreateSubscriptionInvoiceDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `INSERT INTO subscription_invoices (tenant_id, subscription_id, invoice_no, period_start, period_end, amount, status)
+         VALUES ($1, $2, $3, $4, $5, $6, 'ISSUED')
+         RETURNING *`,
+        [
+          dto.tenantId,
+          dto.subscriptionId,
+          dto.invoiceNo,
+          dto.periodStart,
+          dto.periodEnd,
+          dto.amount.toFixed(2),
+        ],
+      );
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, tenant_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, $2, 'platform.subscription_invoice.create', 'subscription_invoices', $3, $4, $5, $6)`,
+        [
+          platformUserId,
+          dto.tenantId,
+          res.rows[0].id,
+          dto.reason,
+          uuidv4(),
+          ip ?? null,
+        ],
+      );
+
+      return res.rows[0];
+    });
+  }
+
+  async recordSubscriptionPayment(
+    platformUserId: string,
+    dto: RecordSubscriptionPaymentDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `INSERT INTO subscription_payments (tenant_id, subscription_invoice_id, gateway, gateway_payment_id, amount, status)
+         VALUES ($1, $2, $3, $4, $5, 'SUCCESS')
+         RETURNING *`,
+        [
+          dto.tenantId,
+          dto.subscriptionInvoiceId,
+          dto.gateway,
+          dto.gatewayPaymentId,
+          dto.amount.toFixed(2),
+        ],
+      );
+
+      await client.query(
+        `UPDATE subscription_invoices SET status = 'PAID' WHERE id = $1`,
+        [dto.subscriptionInvoiceId],
+      );
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, tenant_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, $2, 'platform.subscription_payment.record', 'subscription_payments', $3, $4, $5, $6)`,
+        [
+          platformUserId,
+          dto.tenantId,
+          res.rows[0].id,
+          dto.reason,
+          uuidv4(),
+          ip ?? null,
+        ],
+      );
+
+      return res.rows[0];
+    });
+  }
+
+  async listPlatformUsers() {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `SELECT pu.id, pu.user_id, pu.is_root, pu.status, pu.created_at,
+                u.email, up.full_name,
+                coalesce(array_agg(pr.name) FILTER (WHERE pr.name IS NOT NULL), '{}') AS roles
+         FROM platform_users pu
+         JOIN users u ON u.id = pu.user_id
+         LEFT JOIN user_profiles up ON up.user_id = pu.user_id
+         LEFT JOIN platform_user_roles pur ON pur.platform_user_id = pu.id
+         LEFT JOIN platform_roles pr ON pr.id = pur.role_id
+         GROUP BY pu.id, u.email, up.full_name
+         ORDER BY pu.is_root DESC, pu.created_at ASC`,
+      );
+      return res.rows;
+    });
+  }
+
+  async createPlatformUser(
+    platformUserId: string,
+    dto: CreatePlatformUserDto,
+    ip?: string,
+  ) {
+    const passwordHash = await argon2.hash(dto.password, {
+      type: argon2.argon2id,
+    });
+
+    return this.db.withPlatform(async (client) => {
+      const existing = await client.query(
+        `SELECT id FROM users WHERE email = $1`,
+        [dto.email],
+      );
+      if (existing.rows.length > 0) {
+        throw new ConflictException('Email already registered');
+      }
+
+      const uRes = await client.query<{ id: string }>(
+        `INSERT INTO users (email, password_hash, status, email_verified_at)
+         VALUES ($1, $2, 'ACTIVE', now()) RETURNING id`,
+        [dto.email, passwordHash],
+      );
+      const userId = uRes.rows[0].id;
+
+      await client.query(
+        `INSERT INTO user_profiles (user_id, full_name) VALUES ($1, $2)`,
+        [userId, dto.fullName],
+      );
+
+      const puRes = await client.query<{ id: string }>(
+        `INSERT INTO platform_users (user_id, is_root, status)
+         VALUES ($1, false, 'ACTIVE') RETURNING id`,
+        [userId],
+      );
+      const newPuId = puRes.rows[0].id;
+
+      if (dto.roleName) {
+        let rRes = await client.query<{ id: string }>(
+          `SELECT id FROM platform_roles WHERE name = $1`,
+          [dto.roleName],
+        );
+        if (rRes.rows.length === 0) {
+          rRes = await client.query<{ id: string }>(
+            `INSERT INTO platform_roles (name) VALUES ($1) RETURNING id`,
+            [dto.roleName],
+          );
+        }
+        await client.query(
+          `INSERT INTO platform_user_roles (platform_user_id, role_id) VALUES ($1, $2)`,
+          [newPuId, rRes.rows[0].id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.user.create', 'platform_users', $2, $3, $4, $5)`,
+        [platformUserId, newPuId, dto.reason, uuidv4(), ip ?? null],
+      );
+
+      return { platformUserId: newPuId, userId, email: dto.email, isRoot: false };
+    });
+  }
+
+  async updatePlatformUserStatus(
+    platformUserId: string,
+    targetId: string,
+    dto: UpdatePlatformUserStatusDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const target = await client.query<{ is_root: boolean }>(
+        `SELECT is_root FROM platform_users WHERE id = $1`,
+        [targetId],
+      );
+      if (target.rows.length === 0) {
+        throw new NotFoundException('Platform user not found');
+      }
+      if (target.rows[0].is_root && dto.status === 'DISABLED') {
+        throw new ForbiddenException('Root Platform Owner cannot be disabled');
+      }
+
+      const res = await client.query(
+        `UPDATE platform_users SET status = $1 WHERE id = $2 RETURNING *`,
+        [dto.status, targetId],
+      );
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.user.status_update', 'platform_users', $2, $3, $4, $5)`,
+        [platformUserId, targetId, dto.reason, uuidv4(), ip ?? null],
       );
 
       return res.rows[0];

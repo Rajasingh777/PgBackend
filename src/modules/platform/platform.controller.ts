@@ -17,9 +17,14 @@ import { Public } from '../../common/decorators/public.decorator';
 import { RootOnly } from '../../common/decorators/root-only.decorator';
 import {
   BootstrapRootDto,
+  CreatePlatformUserDto,
+  CreateSubscriptionInvoiceDto,
   CreateTenantDto,
+  RecordSubscriptionPaymentDto,
+  SetPlanFeaturesDto,
   TenantAuditQueryDto,
   UpdatePlatformSettingDto,
+  UpdatePlatformUserStatusDto,
   UpdateSubscriptionStatusDto,
   UpdateTenantStatusDto,
   UpsertSubscriptionPlanDto,
@@ -75,9 +80,31 @@ export class PlatformController {
 
   @ApiBearerAuth('JWT-auth')
   @RootOnly()
+  @Put('subscription-plans/:planId/features')
+  @ApiOperation({
+    summary: 'Configure plan features and limits (Root Owner Only)',
+    description:
+      'SRS 8.3 Rules: Configures `property_limit`, `bed_limit`, `staff_limit`, and module flags on a plan.',
+  })
+  setPlanFeatures(
+    @CurrentUser() user: AuthUser,
+    @Param('planId', ParseUUIDPipe) planId: string,
+    @Body() dto: SetPlanFeaturesDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.setPlanFeatures(
+      user.platformUserId!,
+      planId,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
   @Get('dashboard')
   @ApiOperation({
-    summary: 'Root Owner global platform analytics',
+    summary: 'Root Owner global platform analytics & subscription revenue',
     description:
       'SRS 2.2 & ERD Rule: Root Owner Only. Runs under `staysphere_platform` (BYPASSRLS). Records mandatory read audit in `platform_audit_logs`.',
   })
@@ -123,7 +150,7 @@ export class PlatformController {
   @ApiOperation({
     summary: 'Create a new organization with owner account and subscription',
     description:
-      'SRS 11.1 Rules: Root Owner Only. Atomically creates tenant (unique slug), `tenant_settings`, organization-level `subscriptions`, owner user + `tenant_memberships (is_owner=true)`, and writes `platform_audit_logs` with mandatory `reason`.',
+      'SRS 11.1 & 2.2 Rules: Root Owner Only. Blocks assigning any platform user to tenant memberships. Writes `platform_audit_logs` with mandatory `reason`.',
   })
   createTenant(
     @CurrentUser() user: AuthUser,
@@ -143,7 +170,7 @@ export class PlatformController {
   @ApiOperation({
     summary: 'Activate, suspend, or cancel an organization',
     description:
-      'SRS 2.2 Rules: Root Owner Only. Updates tenant lifecycle status (CREATED/ACTIVE/SUSPENDED/CANCELLED) and logs mandatory `reason` in `platform_audit_logs`.',
+      'SRS 2.2 Rules: Root Owner Only. Updates tenant lifecycle status and logs mandatory `reason` in `platform_audit_logs`.',
   })
   updateTenantStatus(
     @CurrentUser() user: AuthUser,
@@ -195,8 +222,93 @@ export class PlatformController {
 
   @ApiBearerAuth('JWT-auth')
   @RootOnly()
+  @Post('subscriptions/invoices')
+  @ApiOperation({
+    summary: 'Issue an organization SaaS subscription invoice (Root Owner Only)',
+  })
+  createSubscriptionInvoice(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateSubscriptionInvoiceDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.createSubscriptionInvoice(
+      user.platformUserId!,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Post('subscriptions/payments')
+  @ApiOperation({
+    summary: 'Record an organization SaaS subscription payment (Root Owner Only)',
+  })
+  recordSubscriptionPayment(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: RecordSubscriptionPaymentDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.recordSubscriptionPayment(
+      user.platformUserId!,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('users')
+  @ApiOperation({ summary: 'List platform users (Root + Support staff)' })
+  listPlatformUsers() {
+    return this.platformService.listPlatformUsers();
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Post('users')
+  @ApiOperation({
+    summary: 'Create a non-root platform support user (Root Owner Only)',
+  })
+  createPlatformUser(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreatePlatformUserDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.createPlatformUser(
+      user.platformUserId!,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Patch('users/:platformUserId/status')
+  @ApiOperation({
+    summary: 'Enable or disable a non-root platform user',
+    description: 'Root Platform Owner cannot be disabled.',
+  })
+  updatePlatformUserStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('platformUserId', ParseUUIDPipe) targetId: string,
+    @Body() dto: UpdatePlatformUserStatusDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.updatePlatformUserStatus(
+      user.platformUserId!,
+      targetId,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
   @Get('settings')
-  @ApiOperation({ summary: 'Get global platform settings & branding' })
+  @ApiOperation({
+    summary: 'Get global platform settings, branding & global modules',
+  })
   getSettings() {
     return this.platformService.getSettings();
   }
@@ -204,7 +316,10 @@ export class PlatformController {
   @ApiBearerAuth('JWT-auth')
   @RootOnly()
   @Put('settings')
-  @ApiOperation({ summary: 'Update global platform setting or branding' })
+  @ApiOperation({
+    summary:
+      'Update global platform setting, branding, or global_modules flags',
+  })
   updateSetting(
     @CurrentUser() user: AuthUser,
     @Body() dto: UpdatePlatformSettingDto,

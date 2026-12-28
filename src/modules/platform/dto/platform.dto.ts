@@ -1,8 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
+  IsDateString,
   IsEmail,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsObject,
@@ -12,6 +17,7 @@ import {
   Matches,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 export class BootstrapRootDto {
@@ -126,6 +132,37 @@ export class UpsertSubscriptionPlanDto {
   reason!: string;
 }
 
+export class PlanFeatureInputDto {
+  @ApiProperty({ example: 'property_limit' })
+  @IsString()
+  @IsNotEmpty()
+  featureKey!: string;
+
+  @ApiProperty({ default: true })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiPropertyOptional({ example: 10 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  limitValue?: number;
+}
+
+export class SetPlanFeaturesDto {
+  @ApiProperty({ type: [PlanFeatureInputDto] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ValidateNested({ each: true })
+  @Type(() => PlanFeatureInputDto)
+  features!: PlanFeatureInputDto[];
+
+  @ApiProperty({ example: 'Configured plan entitlements' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
 export class UpdateSubscriptionStatusDto {
   @ApiProperty({
     enum: [
@@ -168,6 +205,106 @@ export class UpdatePlatformSettingDto {
   value!: Record<string, unknown>;
 
   @ApiProperty({ example: 'Updated platform branding' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class CreatePlatformUserDto {
+  @ApiProperty({ example: 'support@staysphere.in' })
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({ example: 'Support Lead' })
+  @IsString()
+  @IsNotEmpty()
+  fullName!: string;
+
+  @ApiProperty({ minLength: 8, example: 'SupportPass@123' })
+  @IsString()
+  @MinLength(8)
+  password!: string;
+
+  @ApiPropertyOptional({ example: 'Support Escalation' })
+  @IsOptional()
+  @IsString()
+  roleName?: string;
+
+  @ApiProperty({ example: 'Onboarding platform support staff' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class UpdatePlatformUserStatusDto {
+  @ApiProperty({ enum: ['ACTIVE', 'DISABLED'] })
+  @IsIn(['ACTIVE', 'DISABLED'])
+  status!: 'ACTIVE' | 'DISABLED';
+
+  @ApiProperty({ example: 'Disabled inactive support user' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class CreateSubscriptionInvoiceDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  tenantId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  subscriptionId!: string;
+
+  @ApiProperty({ example: 'SUB-INV-2027-001' })
+  @IsString()
+  @IsNotEmpty()
+  invoiceNo!: string;
+
+  @ApiProperty({ example: '2027-01-01' })
+  @IsDateString()
+  periodStart!: string;
+
+  @ApiProperty({ example: '2027-01-31' })
+  @IsDateString()
+  periodEnd!: string;
+
+  @ApiProperty({ example: 4999 })
+  @IsNumber()
+  @Min(0)
+  amount!: number;
+
+  @ApiProperty({ example: 'Monthly SaaS billing invoice' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class RecordSubscriptionPaymentDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  tenantId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  subscriptionInvoiceId!: string;
+
+  @ApiProperty({ example: 'razorpay' })
+  @IsString()
+  @IsNotEmpty()
+  gateway!: string;
+
+  @ApiProperty({ example: 'pay_sub_123456' })
+  @IsString()
+  @IsNotEmpty()
+  gatewayPaymentId!: string;
+
+  @ApiProperty({ example: 4999 })
+  @IsNumber()
+  @Min(0.01)
+  amount!: number;
+
+  @ApiProperty({ example: 'SaaS subscription payment settled' })
   @IsString()
   @IsNotEmpty()
   reason!: string;
