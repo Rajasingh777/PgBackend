@@ -1,0 +1,127 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
+import {
+  AuthUser,
+  CurrentTenant,
+  CurrentUser,
+  TenantContext,
+} from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import {
+  ApproveExpenseDto,
+  CreateExpenseCategoryDto,
+  CreateExpenseDto,
+  CreateVendorDto,
+  RecordVendorPaymentDto,
+} from './dto/expenses.dto';
+import { ExpensesService } from './expenses.service';
+
+@ApiTags('Expenses & Vendors')
+@ApiBearerAuth('JWT-auth')
+@ApiHeader({
+  name: 'x-tenant-id',
+  description: 'Organization (Tenant) UUID — enforced via PostgreSQL RLS',
+  required: true,
+})
+@UseGuards(TenantGuard, PermissionsGuard)
+@Controller('expenses')
+export class ExpensesController {
+  constructor(private readonly expensesService: ExpensesService) {}
+
+  @Post('vendors')
+  @RequirePermissions('expense.create')
+  @ApiOperation({ summary: 'Register a vendor' })
+  createVendor(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateVendorDto,
+  ) {
+    return this.expensesService.createVendor(tenant.tenantId, dto);
+  }
+
+  @Get('vendors')
+  @RequirePermissions('expense.view')
+  @ApiOperation({ summary: 'List vendors' })
+  listVendors(@CurrentTenant() tenant: TenantContext) {
+    return this.expensesService.listVendors(tenant.tenantId);
+  }
+
+  @Post('categories')
+  @RequirePermissions('expense.create')
+  @ApiOperation({ summary: 'Create an expense category' })
+  createCategory(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateExpenseCategoryDto,
+  ) {
+    return this.expensesService.createCategory(tenant.tenantId, dto);
+  }
+
+  @Get()
+  @RequirePermissions('expense.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List property expenses' })
+  listExpenses(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.expensesService.listExpenses(tenant, propertyId);
+  }
+
+  @Post()
+  @RequirePermissions('expense.create')
+  @ApiOperation({
+    summary: 'Record an expense (starts as PENDING)',
+    description:
+      'Required permission: `expense.create`. Expenses cannot be deleted (`no_delete` trigger).',
+  })
+  createExpense(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateExpenseDto,
+  ) {
+    return this.expensesService.createExpense(tenant, user.userId, dto);
+  }
+
+  @Patch(':id/approve')
+  @RequirePermissions('expense.approve')
+  @ApiOperation({
+    summary: 'Approve or reject an expense',
+    description:
+      'Required permission: `expense.approve`. DB Rule: `approved_by <> submitted_by` — submitter cannot self-approve.',
+  })
+  approveExpense(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApproveExpenseDto,
+  ) {
+    return this.expensesService.approveExpense(tenant, id, user.userId, dto);
+  }
+
+  @Post('vendor-payments')
+  @RequirePermissions('expense.approve')
+  @ApiOperation({ summary: 'Record an idempotent vendor payment' })
+  recordVendorPayment(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: RecordVendorPaymentDto,
+  ) {
+    return this.expensesService.recordVendorPayment(tenant.tenantId, dto);
+  }
+}
