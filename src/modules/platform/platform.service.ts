@@ -10,7 +10,10 @@ import { DatabaseService } from '../../database/database.service';
 import {
   BootstrapRootDto,
   CreateTenantDto,
+  UpdatePlatformSettingDto,
+  UpdateSubscriptionStatusDto,
   UpdateTenantStatusDto,
+  UpsertSubscriptionPlanDto,
 } from './dto/platform.dto';
 
 @Injectable()
@@ -108,6 +111,32 @@ export class PlatformService {
     });
   }
 
+  async getTenantDetails(platformUserId: string, tenantId: string, ip?: string) {
+    return this.db.withPlatform(async (client) => {
+      const tRes = await client.query(
+        `SELECT t.*, ts.timezone, ts.currency,
+                (SELECT count(*)::int FROM properties p WHERE p.tenant_id = t.id AND p.deleted_at IS NULL) AS property_count,
+                (SELECT count(*)::int FROM beds b WHERE b.tenant_id = t.id AND b.status <> 'RETIRED') AS bed_count,
+                (SELECT count(*)::int FROM residents r WHERE r.tenant_id = t.id AND r.deleted_at IS NULL) AS resident_count
+         FROM tenants t
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+         WHERE t.id = $1`,
+        [tenantId],
+      );
+      if (tRes.rows.length === 0) {
+        throw new NotFoundException('Organization not found');
+      }
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, tenant_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, $2, 'platform.tenant.view', 'tenants', $2, 'Viewed organization details', $3, $4)`,
+        [platformUserId, tenantId, uuidv4(), ip ?? null],
+      );
+
+      return tRes.rows[0];
+    });
+  }
+
   async createTenant(
     platformUserId: string,
     dto: CreateTenantDto,
@@ -145,7 +174,6 @@ export class PlatformService {
         [tenantId, planId, dto.subscriptionStatus],
       );
 
-      // Create or reuse owner user
       let ownerUserId: string;
       const existingUser = await client.query<{ id: string }>(
         `SELECT id FROM users WHERE email = $1`,
@@ -235,6 +263,118 @@ export class PlatformService {
          ORDER BY sp.monthly_price NULLS LAST`,
       );
       return res.rows;
+    });
+  }
+
+  async upsertSubscriptionPlan(
+    platformUserId: string,
+    dto: UpsertSubscriptionPlanDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `INSERT INTO subscription_plans (code, name, monthly_price, is_active)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (code) DO UPDATE
+           SET name = EXCLUDED.name,
+               monthly_price = EXCLUDED.monthly_price,
+               is_active = EXCLUDED.is_active
+         RETURNING *`,
+        [dto.code, dto.name, dto.monthlyPrice ?? null, dto.isActive ?? true],
+      );
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.plan.upsert', 'subscription_plans', $2, $3, $4, $5)`,
+        [platformUserId, res.rows[0].id, dto.reason, uuidv4(), ip ?? null],
+      );
+
+      return res.rows[0];
+    });
+  }
+
+  async listSubscriptions(platformUserId: string, ip?: string) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `SELECT s.*, t.name AS tenant_name, t.slug AS tenant_slug, sp.code AS plan_code, sp.name AS plan_name
+         FROM subscriptions s
+         JOIN tenants t ON t.id = s.tenant_id
+         JOIN subscription_plans sp ON sp.id = s.plan_id
+         ORDER BY s.created_at DESC`,
+      );
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, reason, request_id, ip)
+         VALUES ($1, 'platform.subscriptions.list', 'subscriptions', 'Listed all organization subscriptions', $2, $3)`,
+        [platformUserId, uuidv4(), ip ?? null],
+      );
+
+      return res.rows;
+    });
+  }
+
+  async updateSubscriptionStatus(
+    platformUserId: string,
+    subscriptionId: string,
+    dto: UpdateSubscriptionStatusDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query<{ id: string; tenant_id: string }>(
+        `UPDATE subscriptions SET status = $1 WHERE id = $2 RETURNING *`,
+        [dto.status, subscriptionId],
+      );
+      if (res.rows.length === 0) {
+        throw new NotFoundException('Subscription not found');
+      }
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, tenant_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, $2, 'platform.subscription.status_update', 'subscriptions', $3, $4, $5, $6)`,
+        [
+          platformUserId,
+          res.rows[0].tenant_id,
+          subscriptionId,
+          dto.reason,
+          uuidv4(),
+          ip ?? null,
+        ],
+      );
+
+      return res.rows[0];
+    });
+  }
+
+  async getSettings() {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `SELECT key, value, updated_at FROM platform_settings ORDER BY key`,
+      );
+      return res.rows;
+    });
+  }
+
+  async updateSetting(
+    platformUserId: string,
+    dto: UpdatePlatformSettingDto,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `INSERT INTO platform_settings (key, value)
+         VALUES ($1, $2::jsonb)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+         RETURNING key, value, updated_at`,
+        [dto.key, JSON.stringify(dto.value)],
+      );
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, reason, request_id, ip)
+         VALUES ($1, 'platform.settings.update', 'platform_settings', $2, $3, $4)`,
+        [platformUserId, dto.reason, uuidv4(), ip ?? null],
+      );
+
+      return res.rows[0];
     });
   }
 

@@ -1,12 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
+  IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -92,4 +96,79 @@ export class TenantAuditQueryDto {
   @IsOptional()
   @IsUUID()
   tenantId?: string;
+}
+
+export class UpsertSubscriptionPlanDto {
+  @ApiProperty({ example: 'PRO_PLUS' })
+  @IsString()
+  @IsNotEmpty()
+  code!: string;
+
+  @ApiProperty({ example: 'Pro Plus' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiPropertyOptional({ example: 7999 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  monthlyPrice?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @ApiProperty({ example: 'Root Owner plan update' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class UpdateSubscriptionStatusDto {
+  @ApiProperty({
+    enum: [
+      'TRIAL',
+      'ACTIVE',
+      'PAST_DUE',
+      'GRACE_PERIOD',
+      'RESTRICTED',
+      'SUSPENDED',
+      'CANCELLED',
+      'EXPIRED',
+    ],
+  })
+  @IsIn([
+    'TRIAL',
+    'ACTIVE',
+    'PAST_DUE',
+    'GRACE_PERIOD',
+    'RESTRICTED',
+    'SUSPENDED',
+    'CANCELLED',
+    'EXPIRED',
+  ])
+  status!: string;
+
+  @ApiProperty({ example: 'Manual subscription status override' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class UpdatePlatformSettingDto {
+  @ApiProperty({ example: 'branding' })
+  @IsString()
+  @IsNotEmpty()
+  key!: string;
+
+  @ApiProperty({ example: { appName: 'StaySphere', primaryColor: '#2563EB' } })
+  @IsObject()
+  value!: Record<string, unknown>;
+
+  @ApiProperty({ example: 'Updated platform branding' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
 }

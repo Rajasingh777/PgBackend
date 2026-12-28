@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
 } from '@nestjs/common';
@@ -18,7 +19,10 @@ import {
   BootstrapRootDto,
   CreateTenantDto,
   TenantAuditQueryDto,
+  UpdatePlatformSettingDto,
+  UpdateSubscriptionStatusDto,
   UpdateTenantStatusDto,
+  UpsertSubscriptionPlanDto,
 } from './dto/platform.dto';
 import { PlatformService } from './platform.service';
 
@@ -51,6 +55,26 @@ export class PlatformController {
 
   @ApiBearerAuth('JWT-auth')
   @RootOnly()
+  @Post('subscription-plans')
+  @ApiOperation({
+    summary: 'Create or update a subscription plan (Root Owner Only)',
+    description:
+      'SRS 2.2 Rules: Root Owner Only. Updates plan pricing/status and logs to `platform_audit_logs`.',
+  })
+  upsertSubscriptionPlan(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpsertSubscriptionPlanDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.upsertSubscriptionPlan(
+      user.platformUserId!,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
   @Get('dashboard')
   @ApiOperation({
     summary: 'Root Owner global platform analytics',
@@ -71,6 +95,26 @@ export class PlatformController {
   })
   listTenants(@CurrentUser() user: AuthUser, @Req() req: Request) {
     return this.platformService.listTenants(user.platformUserId!, req.ip);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('tenants/:tenantId')
+  @ApiOperation({
+    summary: 'View any organization details globally (Root Owner Only)',
+    description:
+      'SRS 2.2 & ERD Rule: Root Owner Only. Audits global read access in `platform_audit_logs`.',
+  })
+  getTenantDetails(
+    @CurrentUser() user: AuthUser,
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Req() req: Request,
+  ) {
+    return this.platformService.getTenantDetails(
+      user.platformUserId!,
+      tenantId,
+      req.ip,
+    );
   }
 
   @ApiBearerAuth('JWT-auth')
@@ -110,6 +154,64 @@ export class PlatformController {
     return this.platformService.updateTenantStatus(
       user.platformUserId!,
       tenantId,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('subscriptions')
+  @ApiOperation({
+    summary: 'List all organization subscriptions (Root Owner Only)',
+    description:
+      'SRS 8.4 Rules: Root Owner Only. Lists all tenant subscriptions and logs read access.',
+  })
+  listSubscriptions(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.platformService.listSubscriptions(user.platformUserId!, req.ip);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Patch('subscriptions/:subscriptionId/status')
+  @ApiOperation({
+    summary: 'Override an organization subscription status (Root Owner Only)',
+    description:
+      'SRS 8.4 Rules: Updates subscription state and logs mandatory `reason` in `platform_audit_logs`.',
+  })
+  updateSubscriptionStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('subscriptionId', ParseUUIDPipe) subscriptionId: string,
+    @Body() dto: UpdateSubscriptionStatusDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.updateSubscriptionStatus(
+      user.platformUserId!,
+      subscriptionId,
+      dto,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('settings')
+  @ApiOperation({ summary: 'Get global platform settings & branding' })
+  getSettings() {
+    return this.platformService.getSettings();
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Put('settings')
+  @ApiOperation({ summary: 'Update global platform setting or branding' })
+  updateSetting(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdatePlatformSettingDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.updateSetting(
+      user.platformUserId!,
       dto,
       req.ip,
     );
