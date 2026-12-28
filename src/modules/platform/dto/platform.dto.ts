@@ -24,9 +24,9 @@ export class BootstrapRootDto {
   @IsNotEmpty()
   fullName!: string;
 
-  @ApiProperty({ minLength: 10, example: 'RootPass@12345' })
+  @ApiProperty({ minLength: 8, example: 'RootPass@123' })
   @IsString()
-  @MinLength(10)
+  @MinLength(8)
   password!: string;
 }
 
