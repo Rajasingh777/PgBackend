@@ -309,3 +309,31 @@ export class RecordSubscriptionPaymentDto {
   @IsNotEmpty()
   reason!: string;
 }
+
+export class CreatePlatformPermissionDto {
+  @ApiProperty({ example: 'platform.tenants.manage' })
+  @IsString()
+  @IsNotEmpty()
+  permissionKey!: string;
+}
+
+export class CreatePlatformRoleDto {
+  @ApiProperty({ example: 'Support Lead' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+}
+
+export class SetPlatformRolePermissionsDto {
+  @ApiProperty({ type: [String], example: ['platform.tenants.view'] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  permissionKeys!: string[];
+}
+
+export class AssignPlatformUserRoleDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  roleId!: string;
+}

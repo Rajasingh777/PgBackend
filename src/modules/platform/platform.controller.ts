@@ -16,12 +16,16 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { Public } from '../../common/decorators/public.decorator';
 import { RootOnly } from '../../common/decorators/root-only.decorator';
 import {
+  AssignPlatformUserRoleDto,
   BootstrapRootDto,
+  CreatePlatformPermissionDto,
+  CreatePlatformRoleDto,
   CreatePlatformUserDto,
   CreateSubscriptionInvoiceDto,
   CreateTenantDto,
   RecordSubscriptionPaymentDto,
   SetPlanFeaturesDto,
+  SetPlatformRolePermissionsDto,
   TenantAuditQueryDto,
   UpdatePlatformSettingDto,
   UpdatePlatformUserStatusDto,
@@ -342,5 +346,89 @@ export class PlatformController {
   })
   getAuditLogs(@Query() query: TenantAuditQueryDto) {
     return this.platformService.getAuditLogs(query.tenantId);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('permissions')
+  @ApiOperation({ summary: 'List platform-level permissions (Root Owner Only)' })
+  listPlatformPermissions() {
+    return this.platformService.listPlatformPermissions();
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Post('permissions')
+  @ApiOperation({ summary: 'Create a platform-level permission (Root Owner Only)' })
+  createPlatformPermission(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreatePlatformPermissionDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.createPlatformPermission(
+      user.platformUserId!,
+      dto.permissionKey,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('roles')
+  @ApiOperation({ summary: 'List platform-level roles and permissions (Root Owner Only)' })
+  listPlatformRoles() {
+    return this.platformService.listPlatformRoles();
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Post('roles')
+  @ApiOperation({ summary: 'Create a platform-level role (Root Owner Only)' })
+  createPlatformRole(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreatePlatformRoleDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.createPlatformRole(
+      user.platformUserId!,
+      dto.name,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Put('roles/:roleId/permissions')
+  @ApiOperation({ summary: 'Set permissions on a platform role (Root Owner Only)' })
+  setPlatformRolePermissions(
+    @CurrentUser() user: AuthUser,
+    @Param('roleId', ParseUUIDPipe) roleId: string,
+    @Body() dto: SetPlatformRolePermissionsDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.setPlatformRolePermissions(
+      user.platformUserId!,
+      roleId,
+      dto.permissionKeys,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Post('users/:platformUserId/roles')
+  @ApiOperation({ summary: 'Assign a platform role to a platform user (Root Owner Only)' })
+  assignPlatformUserRole(
+    @CurrentUser() user: AuthUser,
+    @Param('platformUserId', ParseUUIDPipe) targetId: string,
+    @Body() dto: AssignPlatformUserRoleDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.assignPlatformUserRole(
+      user.platformUserId!,
+      targetId,
+      dto.roleId,
+      req.ip,
+    );
   }
 }

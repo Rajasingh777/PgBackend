@@ -636,4 +636,137 @@ export class PlatformService {
       return res.rows;
     });
   }
+
+  // ---- Platform Roles & Permissions ----
+  async listPlatformPermissions() {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `SELECT id, permission_key FROM platform_permissions ORDER BY permission_key`,
+      );
+      return res.rows;
+    });
+  }
+
+  async createPlatformPermission(
+    platformUserId: string,
+    permissionKey: string,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `INSERT INTO platform_permissions (permission_key) VALUES ($1)
+         ON CONFLICT (permission_key) DO UPDATE SET permission_key = EXCLUDED.permission_key
+         RETURNING *`,
+        [permissionKey],
+      );
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.permission.create', 'platform_permissions', $2, 'Created platform permission', $3, $4)`,
+        [platformUserId, res.rows[0].id, uuidv4(), ip ?? null],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listPlatformRoles() {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `SELECT pr.id, pr.name,
+                coalesce(array_agg(pp.permission_key) FILTER (WHERE pp.permission_key IS NOT NULL), '{}') AS permissions
+         FROM platform_roles pr
+         LEFT JOIN platform_role_permissions prp ON prp.role_id = pr.id
+         LEFT JOIN platform_permissions pp ON pp.id = prp.permission_id
+         GROUP BY pr.id
+         ORDER BY pr.name`,
+      );
+      return res.rows;
+    });
+  }
+
+  async createPlatformRole(
+    platformUserId: string,
+    name: string,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `INSERT INTO platform_roles (name) VALUES ($1) RETURNING *`,
+        [name],
+      );
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.role.create', 'platform_roles', $2, 'Created platform role', $3, $4)`,
+        [platformUserId, res.rows[0].id, uuidv4(), ip ?? null],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async setPlatformRolePermissions(
+    platformUserId: string,
+    roleId: string,
+    permissionKeys: string[],
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const roleRes = await client.query(
+        `SELECT id FROM platform_roles WHERE id = $1`,
+        [roleId],
+      );
+      if (roleRes.rows.length === 0) {
+        throw new NotFoundException('Platform role not found');
+      }
+
+      await client.query(
+        `DELETE FROM platform_role_permissions WHERE role_id = $1`,
+        [roleId],
+      );
+
+      for (const key of permissionKeys) {
+        let pRes = await client.query<{ id: string }>(
+          `SELECT id FROM platform_permissions WHERE permission_key = $1`,
+          [key],
+        );
+        if (pRes.rows.length === 0) {
+          pRes = await client.query<{ id: string }>(
+            `INSERT INTO platform_permissions (permission_key) VALUES ($1) RETURNING id`,
+            [key],
+          );
+        }
+        await client.query(
+          `INSERT INTO platform_role_permissions (role_id, permission_id) VALUES ($1, $2)`,
+          [roleId, pRes.rows[0].id],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.role.permissions_update', 'platform_roles', $2, 'Updated platform role permissions', $3, $4)`,
+        [platformUserId, roleId, uuidv4(), ip ?? null],
+      );
+
+      return { roleId, permissions: permissionKeys };
+    });
+  }
+
+  async assignPlatformUserRole(
+    platformUserId: string,
+    targetPlatformUserId: string,
+    roleId: string,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      await client.query(
+        `INSERT INTO platform_user_roles (platform_user_id, role_id)
+         VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [targetPlatformUserId, roleId],
+      );
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.user_role.assign', 'platform_users', $2, 'Assigned platform role', $3, $4)`,
+        [platformUserId, targetPlatformUserId, uuidv4(), ip ?? null],
+      );
+      return { platformUserId: targetPlatformUserId, roleId };
+    });
+  }
 }
