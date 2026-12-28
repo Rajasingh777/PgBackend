@@ -3,11 +3,19 @@ import { TenantContext } from '../../common/decorators/current-user.decorator';
 import { DatabaseService } from '../../database/database.service';
 import {
   CreateAssetDto,
+  CreateAssetRepairDto,
   CreateComplaintDto,
+  CreateElectricityRateDto,
   CreateEmployeeDto,
   CreateGatePassDto,
+  CreateHousekeepingTaskDto,
+  CreateKitchenItemDto,
+  CreateLaundryRequestDto,
+  CreateLeaveRequestDto,
   CreateMessMenuDto,
   CreateMeterReadingDto,
+  CreateStockTxnDto,
+  CreateUtilityMeterDto,
   LogVisitorDto,
   MarkAttendanceDto,
   UpdateComplaintStatusDto,
@@ -295,6 +303,312 @@ export class OperationsService {
         [tenantId, dto.employeeId, dto.workDate, dto.status],
       );
       return res.rows[0];
+    });
+  }
+
+  // ---- List & Additional Operational Endpoints ----
+  async listGatePasses(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT gp.*, r.full_name AS resident_name
+         FROM gate_passes gp
+         JOIN residents r ON r.id = gp.resident_id
+         WHERE gp.tenant_id = $1
+           AND ($2::uuid IS NULL OR gp.property_id = $2)
+           AND ($3::uuid[] IS NULL OR gp.property_id = ANY($3::uuid[]))
+         ORDER BY gp.exit_at DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async listVisitors(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT vl.*, v.name AS visitor_name, v.phone AS visitor_phone, r.full_name AS resident_name
+         FROM visitor_logs vl
+         JOIN visitors v ON v.id = vl.visitor_id
+         JOIN residents r ON r.id = vl.resident_id
+         WHERE vl.tenant_id = $1
+           AND ($2::uuid IS NULL OR vl.property_id = $2)
+           AND ($3::uuid[] IS NULL OR vl.property_id = ANY($3::uuid[]))
+         ORDER BY vl.entry_at DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async listMessMenus(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM mess_menus
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR property_id = $2)
+           AND ($3::uuid[] IS NULL OR property_id = ANY($3::uuid[]))
+         ORDER BY menu_date DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async listEmployees(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM employees WHERE tenant_id = $1 ORDER BY employee_code`,
+        [tenantId],
+      );
+      return res.rows;
+    });
+  }
+
+  async listAssetCategories(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM asset_categories WHERE tenant_id = $1 ORDER BY name`,
+        [tenantId],
+      );
+      return res.rows;
+    });
+  }
+
+  async createAssetRepair(tenant: TenantContext, dto: CreateAssetRepairDto) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO asset_repairs (tenant_id, property_id, asset_id, description, estimate)
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [
+          tenant.tenantId,
+          dto.propertyId,
+          dto.assetId,
+          dto.description,
+          dto.estimate ?? null,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listAssetRepairs(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT ar.*, a.asset_code, a.name AS asset_name
+         FROM asset_repairs ar
+         JOIN assets a ON a.id = ar.asset_id
+         WHERE ar.tenant_id = $1
+           AND ($2::uuid IS NULL OR ar.property_id = $2)
+           AND ($3::uuid[] IS NULL OR ar.property_id = ANY($3::uuid[]))`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async createHousekeepingTask(
+    tenant: TenantContext,
+    dto: CreateHousekeepingTaskDto,
+  ) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO housekeeping_tasks (tenant_id, property_id, room_id, task_name, scheduled_at, assigned_to)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          tenant.tenantId,
+          dto.propertyId,
+          dto.roomId ?? null,
+          dto.taskName,
+          dto.scheduledAt,
+          dto.assignedTo ?? null,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listHousekeepingTasks(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM housekeeping_tasks
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR property_id = $2)
+           AND ($3::uuid[] IS NULL OR property_id = ANY($3::uuid[]))
+         ORDER BY scheduled_at DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async createLaundryRequest(
+    tenant: TenantContext,
+    dto: CreateLaundryRequestDto,
+  ) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO laundry_requests (tenant_id, property_id, resident_id, items, charge)
+         VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING *`,
+        [
+          tenant.tenantId,
+          dto.propertyId,
+          dto.residentId,
+          JSON.stringify(dto.items),
+          dto.charge ?? 0,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listLaundryRequests(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT lr.*, r.full_name AS resident_name
+         FROM laundry_requests lr
+         JOIN residents r ON r.id = lr.resident_id
+         WHERE lr.tenant_id = $1
+           AND ($2::uuid IS NULL OR lr.property_id = $2)
+           AND ($3::uuid[] IS NULL OR lr.property_id = ANY($3::uuid[]))
+         ORDER BY lr.created_at DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async createKitchenItem(tenant: TenantContext, dto: CreateKitchenItemDto) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO kitchen_items (tenant_id, property_id, name, unit)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [tenant.tenantId, dto.propertyId, dto.name, dto.unit],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listKitchenItems(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM kitchen_items
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR property_id = $2)
+           AND ($3::uuid[] IS NULL OR property_id = ANY($3::uuid[]))
+         ORDER BY name`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async recordStockTxn(tenant: TenantContext, dto: CreateStockTxnDto) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO stock_transactions (tenant_id, property_id, item_id, txn_type, quantity, unit_cost)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          tenant.tenantId,
+          dto.propertyId,
+          dto.itemId,
+          dto.txnType,
+          dto.quantity,
+          dto.unitCost ?? null,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async createUtilityMeter(tenant: TenantContext, dto: CreateUtilityMeterDto) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO utility_meters (tenant_id, property_id, room_id, meter_type, meter_number, installed_on)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          tenant.tenantId,
+          dto.propertyId,
+          dto.roomId ?? null,
+          dto.meterType,
+          dto.meterNumber,
+          dto.installedOn,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listUtilityMeters(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM utility_meters
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR property_id = $2)
+           AND ($3::uuid[] IS NULL OR property_id = ANY($3::uuid[]))
+         ORDER BY meter_number`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async createElectricityRate(
+    tenant: TenantContext,
+    dto: CreateElectricityRateDto,
+  ) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO electricity_rates (tenant_id, property_id, effective_month, rate_per_unit)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [tenant.tenantId, dto.propertyId, dto.effectiveMonth, dto.ratePerUnit],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async createLeaveRequest(tenantId: string, dto: CreateLeaveRequestDto) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO leave_requests (tenant_id, employee_id, from_date, to_date, reason)
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [
+          tenantId,
+          dto.employeeId,
+          dto.fromDate,
+          dto.toDate,
+          dto.reason ?? null,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listLeaveRequests(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT lr.*, e.full_name, e.employee_code
+         FROM leave_requests lr
+         JOIN employees e ON e.id = lr.employee_id
+         WHERE lr.tenant_id = $1
+         ORDER BY lr.from_date DESC`,
+        [tenantId],
+      );
+      return res.rows;
     });
   }
 }

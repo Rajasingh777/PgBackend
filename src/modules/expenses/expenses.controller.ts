@@ -73,6 +73,13 @@ export class ExpensesController {
     return this.expensesService.createCategory(tenant.tenantId, dto);
   }
 
+  @Get('categories')
+  @RequirePermissions('expense.view')
+  @ApiOperation({ summary: 'List expense categories (for dynamic dropdowns)' })
+  listCategories(@CurrentTenant() tenant: TenantContext) {
+    return this.expensesService.listCategories(tenant.tenantId);
+  }
+
   @Get()
   @RequirePermissions('expense.view')
   @ApiQuery({ name: 'propertyId', required: false })

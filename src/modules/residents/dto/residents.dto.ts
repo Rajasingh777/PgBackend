@@ -152,3 +152,35 @@ export class CheckoutResidentDto {
   @Min(0)
   damageCharges?: number;
 }
+
+export class AddResidentDocumentDto {
+  @ApiProperty({ example: 'AADHAAR' })
+  @IsString()
+  @IsNotEmpty()
+  documentType!: string;
+
+  @ApiPropertyOptional({ example: 'XXXX-XXXX-4321' })
+  @IsOptional()
+  @IsString()
+  maskedNumber?: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  attachmentId!: string;
+}
+
+export class CreateAgreementDto {
+  @ApiProperty({ example: '2027-01-01' })
+  @IsDateString()
+  startDate!: string;
+
+  @ApiPropertyOptional({ example: '2027-12-31' })
+  @IsOptional()
+  @IsDateString()
+  endDate?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  attachmentId?: string;
+}

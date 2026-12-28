@@ -125,4 +125,37 @@ export class RolesController {
   ) {
     return this.rolesService.assignRole(tenant, user.userId, dto);
   }
+
+  @ApiBearerAuth('JWT-auth')
+  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @UseGuards(TenantGuard, PermissionsGuard)
+  @RequirePermissions('role.view')
+  @Get('roles/assignments')
+  @ApiOperation({ summary: 'List all member role assignments in this organization' })
+  listAssignments(@CurrentTenant() tenant: TenantContext) {
+    return this.rolesService.listAssignments(tenant.tenantId);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @UseGuards(TenantGuard, PermissionsGuard)
+  @RequirePermissions('role.view')
+  @Get('designations')
+  @ApiOperation({ summary: 'List employee designations (job titles)' })
+  listDesignations(@CurrentTenant() tenant: TenantContext) {
+    return this.rolesService.listDesignations(tenant.tenantId);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @UseGuards(TenantGuard, PermissionsGuard)
+  @RequirePermissions('role.create')
+  @Post('designations')
+  @ApiOperation({ summary: 'Create an employee designation (separate from RBAC role)' })
+  createDesignation(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateRoleDto,
+  ) {
+    return this.rolesService.createDesignation(tenant.tenantId, dto.name);
+  }
 }

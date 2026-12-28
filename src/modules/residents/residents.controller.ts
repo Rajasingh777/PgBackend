@@ -26,8 +26,10 @@ import { RequirePermissions } from '../../common/decorators/permissions.decorato
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
+  AddResidentDocumentDto,
   AllocateBedDto,
   CheckoutResidentDto,
+  CreateAgreementDto,
   CreateBookingDto,
   CreateResidentDto,
   UpdateResidentStatusDto,
@@ -151,5 +153,62 @@ export class ResidentsController {
     @Body() dto: CheckoutResidentDto,
   ) {
     return this.residentsService.checkout(tenant, id, user.userId, dto);
+  }
+
+  @Get('residents/:id/documents')
+  @RequirePermissions('resident.view')
+  @ApiOperation({ summary: 'List resident KYC documents' })
+  listDocuments(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.residentsService.listDocuments(tenant.tenantId, id);
+  }
+
+  @Post('residents/:id/documents')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Attach a KYC document to a resident' })
+  addDocument(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddResidentDocumentDto,
+  ) {
+    return this.residentsService.addDocument(tenant, id, dto);
+  }
+
+  @Patch('residents/documents/:docId/verify')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Verify a resident KYC document' })
+  verifyDocument(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Param('docId', ParseUUIDPipe) docId: string,
+  ) {
+    return this.residentsService.verifyDocument(
+      tenant.tenantId,
+      docId,
+      user.userId,
+    );
+  }
+
+  @Get('residents/:id/agreements')
+  @RequirePermissions('resident.view')
+  @ApiOperation({ summary: 'List resident agreement versions' })
+  listAgreements(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.residentsService.listAgreements(tenant.tenantId, id);
+  }
+
+  @Post('residents/:id/agreements')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Create a new versioned resident agreement' })
+  createAgreement(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateAgreementDto,
+  ) {
+    return this.residentsService.createAgreement(tenant.tenantId, id, dto);
   }
 }

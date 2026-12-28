@@ -244,3 +244,166 @@ export class MarkAttendanceDto {
   @IsIn(['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE'])
   status!: string;
 }
+
+export class CreateHousekeepingTaskDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  roomId?: string;
+
+  @ApiProperty({ example: 'Deep clean Room 101' })
+  @IsString()
+  @IsNotEmpty()
+  taskName!: string;
+
+  @ApiProperty({ example: '2027-01-10T10:00:00Z' })
+  @IsDateString()
+  scheduledAt!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  assignedTo?: string;
+}
+
+export class CreateLaundryRequestDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  residentId!: string;
+
+  @ApiProperty({ example: [{ item: 'Shirt', qty: 3 }] })
+  items!: unknown[];
+
+  @ApiPropertyOptional({ example: 150 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  charge?: number;
+}
+
+export class CreateKitchenItemDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ example: 'Basmati Rice' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiProperty({ example: 'kg' })
+  @IsString()
+  @IsNotEmpty()
+  unit!: string;
+}
+
+export class CreateStockTxnDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  itemId!: string;
+
+  @ApiProperty({ enum: ['PURCHASE', 'CONSUMPTION', 'WASTAGE', 'ADJUSTMENT'] })
+  @IsIn(['PURCHASE', 'CONSUMPTION', 'WASTAGE', 'ADJUSTMENT'])
+  txnType!: 'PURCHASE' | 'CONSUMPTION' | 'WASTAGE' | 'ADJUSTMENT';
+
+  @ApiProperty({ example: 25, description: 'Positive for PURCHASE, negative for CONSUMPTION/WASTAGE' })
+  @IsNumber()
+  quantity!: number;
+
+  @ApiPropertyOptional({ example: 90 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  unitCost?: number;
+}
+
+export class CreateUtilityMeterDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  roomId?: string;
+
+  @ApiProperty({ enum: ['ELECTRICITY', 'WATER'] })
+  @IsIn(['ELECTRICITY', 'WATER'])
+  meterType!: string;
+
+  @ApiProperty({ example: 'MTR-101-A' })
+  @IsString()
+  @IsNotEmpty()
+  meterNumber!: string;
+
+  @ApiProperty({ example: '2027-01-01' })
+  @IsDateString()
+  installedOn!: string;
+}
+
+export class CreateElectricityRateDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ example: '2027-01-01' })
+  @IsDateString()
+  effectiveMonth!: string;
+
+  @ApiProperty({ example: 9.5 })
+  @IsNumber()
+  @Min(0)
+  ratePerUnit!: number;
+}
+
+export class CreateLeaveRequestDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  employeeId!: string;
+
+  @ApiProperty({ example: '2027-01-12' })
+  @IsDateString()
+  fromDate!: string;
+
+  @ApiProperty({ example: '2027-01-14' })
+  @IsDateString()
+  toDate!: string;
+
+  @ApiPropertyOptional({ example: 'Family function' })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class CreateAssetRepairDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  assetId!: string;
+
+  @ApiProperty({ example: 'AC gas refill and compressor check' })
+  @IsString()
+  @IsNotEmpty()
+  description!: string;
+
+  @ApiPropertyOptional({ example: 2500 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  estimate?: number;
+}

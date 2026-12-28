@@ -6,9 +6,13 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RootOwnerGuard } from './common/guards/root-owner.guard';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { DatabaseModule } from './database/database.module';
+import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ExpensesModule } from './modules/expenses/expenses.module';
+import { FilesModule } from './modules/files/files.module';
 import { FinanceModule } from './modules/finance/finance.module';
+import { MetadataModule } from './modules/metadata/metadata.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OperationsModule } from './modules/operations/operations.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { PropertiesModule } from './modules/properties/properties.module';
@@ -21,15 +25,19 @@ import { TenantsModule } from './modules/tenants/tenants.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     DatabaseModule,
+    MetadataModule,
     AuthModule,
     PlatformModule,
     TenantsModule,
     RolesModule,
     PropertiesModule,
+    FilesModule,
     ResidentsModule,
     FinanceModule,
     ExpensesModule,
     OperationsModule,
+    ApprovalsModule,
+    NotificationsModule,
     ReportsModule,
   ],
   providers: [

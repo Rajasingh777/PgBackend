@@ -52,6 +52,16 @@ export class ExpensesService {
     });
   }
 
+  async listCategories(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM expense_categories WHERE tenant_id = $1 ORDER BY name`,
+        [tenantId],
+      );
+      return res.rows;
+    });
+  }
+
   async listExpenses(tenant: TenantContext, propertyId?: string) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
     return this.db.withTenant(tenant.tenantId, async (client) => {

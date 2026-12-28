@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiHeader,
@@ -13,6 +13,7 @@ import { RequirePermissions } from '../../common/decorators/permissions.decorato
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
+  AddTenantMemberDto,
   UpdateTenantProfileDto,
   UpdateTenantSettingsDto,
 } from './dto/tenants.dto';
@@ -99,5 +100,19 @@ export class TenantsController {
   })
   listMembers(@CurrentTenant() tenant: TenantContext) {
     return this.tenantsService.listMembers(tenant.tenantId);
+  }
+
+  @Post('members')
+  @RequirePermissions('role.assign')
+  @ApiOperation({
+    summary: 'Add a member to the organization',
+    description:
+      'Required permission: `role.assign`. Creates user if needed and links active `tenant_memberships`.',
+  })
+  addMember(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: AddTenantMemberDto,
+  ) {
+    return this.tenantsService.addMember(tenant.tenantId, dto);
   }
 }

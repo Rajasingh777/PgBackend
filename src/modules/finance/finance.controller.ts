@@ -80,6 +80,17 @@ export class FinanceController {
     return this.financeService.createFeePlan(tenant, dto);
   }
 
+  @Get('fee-plans')
+  @RequirePermissions('fee.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List property fee plans' })
+  listFeePlans(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.financeService.listFeePlans(tenant, propertyId);
+  }
+
   @Get('invoices')
   @RequirePermissions('fee.view')
   @ApiQuery({ name: 'propertyId', required: false })

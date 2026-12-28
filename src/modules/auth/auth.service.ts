@@ -18,7 +18,7 @@ export class AuthService {
     private readonly db: DatabaseService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
-  ) {}
+  ) { }
 
   private hashToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');

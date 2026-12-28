@@ -196,4 +196,43 @@ export class RolesService {
       return res.rows[0];
     });
   }
+
+  async listDesignations(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, name FROM designations WHERE tenant_id = $1 ORDER BY name`,
+        [tenantId],
+      );
+      return res.rows;
+    });
+  }
+
+  async createDesignation(tenantId: string, name: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO designations (tenant_id, name) VALUES ($1, $2) RETURNING id, name`,
+        [tenantId, name],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listAssignments(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT ura.id, ura.membership_id, ura.role_id, ura.property_id, ura.created_at,
+                r.name AS role_name, p.name AS property_name, up.full_name, u.email
+         FROM user_role_assignments ura
+         JOIN roles r ON r.id = ura.role_id
+         JOIN tenant_memberships tm ON tm.id = ura.membership_id
+         JOIN users u ON u.id = tm.user_id
+         LEFT JOIN user_profiles up ON up.user_id = tm.user_id
+         LEFT JOIN properties p ON p.id = ura.property_id
+         WHERE ura.tenant_id = $1
+         ORDER BY ura.created_at DESC`,
+        [tenantId],
+      );
+      return res.rows;
+    });
+  }
 }

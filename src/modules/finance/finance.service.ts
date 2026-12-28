@@ -68,6 +68,23 @@ export class FinanceService {
     });
   }
 
+  async listFeePlans(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT fp.*, ft.code AS fee_type_code, ft.name AS fee_type_name
+         FROM fee_plans fp
+         JOIN fee_types ft ON ft.id = fp.fee_type_id
+         WHERE fp.tenant_id = $1
+           AND ($2::uuid IS NULL OR fp.property_id = $2)
+           AND ($3::uuid[] IS NULL OR fp.property_id = ANY($3::uuid[]))
+         ORDER BY fp.name`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
   async listInvoices(tenant: TenantContext, propertyId?: string) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
     return this.db.withTenant(tenant.tenantId, async (client) => {

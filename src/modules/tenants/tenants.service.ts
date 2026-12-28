@@ -1,6 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import * as argon2 from 'argon2';
 import { DatabaseService } from '../../database/database.service';
 import {
+  AddTenantMemberDto,
   UpdateTenantProfileDto,
   UpdateTenantSettingsDto,
 } from './dto/tenants.dto';
@@ -105,6 +107,48 @@ export class TenantsService {
         [tenantId],
       );
       return res.rows;
+    });
+  }
+
+  async addMember(tenantId: string, dto: AddTenantMemberDto) {
+    const passwordHash = await argon2.hash(dto.password, {
+      type: argon2.argon2id,
+    });
+
+    const userId = await this.db.withAuth(async (client) => {
+      const existing = await client.query<{ id: string }>(
+        `SELECT id FROM users WHERE email = $1`,
+        [dto.email],
+      );
+      if (existing.rows.length > 0) return existing.rows[0].id;
+
+      const uRes = await client.query<{ id: string }>(
+        `INSERT INTO users (email, phone, password_hash, status, email_verified_at)
+         VALUES ($1, $2, $3, 'ACTIVE', now()) RETURNING id`,
+        [dto.email, dto.phone ?? null, passwordHash],
+      );
+      await client.query(
+        `INSERT INTO user_profiles (user_id, full_name) VALUES ($1, $2)`,
+        [uRes.rows[0].id, dto.fullName],
+      );
+      return uRes.rows[0].id;
+    });
+
+    return this.db.withTenant(tenantId, async (client) => {
+      const dup = await client.query(
+        `SELECT id FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2`,
+        [tenantId, userId],
+      );
+      if (dup.rows.length > 0) {
+        throw new ConflictException('User is already a member of this organization');
+      }
+      const res = await client.query(
+        `INSERT INTO tenant_memberships (tenant_id, user_id, is_owner, status)
+         VALUES ($1, $2, false, 'ACTIVE')
+         RETURNING id AS membership_id, tenant_id, user_id, is_owner, status, created_at`,
+        [tenantId, userId],
+      );
+      return res.rows[0];
     });
   }
 }

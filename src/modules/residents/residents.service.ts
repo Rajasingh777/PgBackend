@@ -8,8 +8,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { TenantContext } from '../../common/decorators/current-user.decorator';
 import { DatabaseService } from '../../database/database.service';
 import {
+  AddResidentDocumentDto,
   AllocateBedDto,
   CheckoutResidentDto,
+  CreateAgreementDto,
   CreateBookingDto,
   CreateResidentDto,
   UpdateResidentStatusDto,
@@ -334,6 +336,89 @@ export class ResidentsService {
         damageCharges,
         refundAmount,
       };
+    });
+  }
+
+  async addDocument(
+    tenant: TenantContext,
+    residentId: string,
+    dto: AddResidentDocumentDto,
+  ) {
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO resident_documents (tenant_id, resident_id, document_type, masked_number, attachment_id)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *`,
+        [
+          tenant.tenantId,
+          residentId,
+          dto.documentType,
+          dto.maskedNumber ?? null,
+          dto.attachmentId,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listDocuments(tenantId: string, residentId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT rd.*, a.file_name, a.mime_type, a.storage_key
+         FROM resident_documents rd
+         JOIN attachments a ON a.id = rd.attachment_id
+         WHERE rd.tenant_id = $1 AND rd.resident_id = $2`,
+        [tenantId, residentId],
+      );
+      return res.rows;
+    });
+  }
+
+  async verifyDocument(tenantId: string, docId: string, actorId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE resident_documents SET verified_at = now(), verified_by = $1
+         WHERE id = $2 AND tenant_id = $3 RETURNING *`,
+        [actorId, docId, tenantId],
+      );
+      return res.rows[0] ?? null;
+    });
+  }
+
+  async createAgreement(
+    tenantId: string,
+    residentId: string,
+    dto: CreateAgreementDto,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const vRes = await client.query<{ next_ver: number }>(
+        `SELECT coalesce(max(version), 0) + 1 AS next_ver FROM resident_agreements WHERE resident_id = $1`,
+        [residentId],
+      );
+      const res = await client.query(
+        `INSERT INTO resident_agreements (tenant_id, resident_id, version, start_date, end_date, attachment_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, 'DRAFT')
+         RETURNING *`,
+        [
+          tenantId,
+          residentId,
+          vRes.rows[0].next_ver,
+          dto.startDate,
+          dto.endDate ?? null,
+          dto.attachmentId ?? null,
+        ],
+      );
+      return res.rows[0];
+    });
+  }
+
+  async listAgreements(tenantId: string, residentId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM resident_agreements WHERE tenant_id = $1 AND resident_id = $2 ORDER BY version DESC`,
+        [tenantId, residentId],
+      );
+      return res.rows;
     });
   }
 }

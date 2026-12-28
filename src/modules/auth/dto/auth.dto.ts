@@ -30,7 +30,7 @@ export class RegisterDto {
 
 export class LoginDto {
   @ApiProperty({
-    description: 'Email or phone number',
+    description: 'Email, phone number, or user UUID',
     example: 'owner@staysphere.in',
   })
   @IsString()
