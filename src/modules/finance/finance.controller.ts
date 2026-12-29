@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
@@ -21,7 +22,10 @@ import {
   CurrentUser,
   TenantContext,
 } from '../../common/decorators/current-user.decorator';
+import { RequireModule } from '../../common/decorators/module.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { Public } from '../../common/decorators/public.decorator';
+import { ModuleEntitlementGuard } from '../../common/guards/module-entitlement.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
@@ -42,10 +46,32 @@ import { FinanceService } from './finance.service';
   description: 'Organization (Tenant) UUID — enforced via PostgreSQL RLS',
   required: true,
 })
-@UseGuards(TenantGuard, PermissionsGuard)
+@RequireModule('finance')
+@UseGuards(TenantGuard, ModuleEntitlementGuard, PermissionsGuard)
 @Controller('finance')
 export class FinanceController {
   constructor(private readonly financeService: FinanceService) {}
+
+  @Public()
+  @Post('payments/webhooks')
+  @ApiOperation({
+    summary: 'Payment gateway webhook receiver (idempotent replay protection)',
+    description:
+      'SRS 6 & 12.1 Rules: Verifies HMAC signature when `PAYMENT_WEBHOOK_SECRET` is configured and deduplicates `(gateway, eventId)` in `webhook_events`.',
+  })
+  handleWebhook(
+    @Headers('x-webhook-gateway') gateway = 'razorpay',
+    @Headers('x-webhook-event-id') eventId: string,
+    @Headers('x-razorpay-signature') signature: string | undefined,
+    @Body() payload: Record<string, unknown>,
+  ) {
+    return this.financeService.handlePaymentWebhook(
+      gateway,
+      eventId || String(payload.eventId ?? Date.now()),
+      signature,
+      payload,
+    );
+  }
 
   @Post('fee-types')
   @RequirePermissions('fee.create')
@@ -94,16 +120,26 @@ export class FinanceController {
   @Get('invoices')
   @RequirePermissions('fee.view')
   @ApiQuery({ name: 'propertyId', required: false })
+  @ApiQuery({ name: 'billingScope', required: false, enum: ['RESIDENT', 'ROOM'] })
+  @ApiQuery({ name: 'status', required: false, enum: ['DRAFT', 'ISSUED', 'VOID'] })
+  @ApiQuery({ name: 'search', required: false })
   @ApiOperation({
     summary: 'List invoices with live outstanding balance',
     description:
-      'Required permission: `fee.view`. Uses `invoice_balances` view (security_invoker RLS).',
+      'Required permission: `fee.view`. Uses `invoice_balances` view (security_invoker RLS). Supports `billingScope`, `status`, and `search` filters.',
   })
   listInvoices(
     @CurrentTenant() tenant: TenantContext,
     @Query('propertyId') propertyId?: string,
+    @Query('billingScope') billingScope?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
   ) {
-    return this.financeService.listInvoices(tenant, propertyId);
+    return this.financeService.listInvoices(tenant, propertyId, {
+      billingScope,
+      status,
+      search,
+    });
   }
 
   @Post('invoices')
@@ -119,6 +155,17 @@ export class FinanceController {
     @Body() dto: CreateInvoiceDto,
   ) {
     return this.financeService.createAndIssueInvoice(tenant, user.userId, dto);
+  }
+
+  @Get('payments')
+  @RequirePermissions('fee.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List recorded payments with resident details' })
+  listPayments(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.financeService.listPayments(tenant, propertyId);
   }
 
   @Post('payments')

@@ -1,16 +1,20 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiHeader,
   ApiOperation,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import {
@@ -26,6 +30,9 @@ import {
   CreateFloorDto,
   CreatePropertyDto,
   CreateRoomDto,
+  UpdateBedDto,
+  UpdatePropertyDto,
+  UpdateRoomDto,
 } from './dto/properties.dto';
 import { PropertiesService } from './properties.service';
 
@@ -43,13 +50,44 @@ export class PropertiesController {
 
   @Get()
   @RequirePermissions('property.view')
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'status', required: false })
   @ApiOperation({
     summary: 'List authorized properties in the organization',
     description:
-      'Required permission: `property.view`. Scoped to user’s assigned `propertyIds` (or all organization properties for owners / tenant-wide roles).',
+      'Required permission: `property.view`. Scoped to user’s assigned `propertyIds` (or all organization properties for owners / tenant-wide roles). Supports `search` and `status` filters.',
   })
-  listProperties(@CurrentTenant() tenant: TenantContext) {
-    return this.propertiesService.listProperties(tenant);
+  listProperties(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.propertiesService.listProperties(tenant, { search, status });
+  }
+
+  @Patch(':propertyId')
+  @RequirePermissions('property.update')
+  @ApiOperation({ summary: 'Update property details or status' })
+  updateProperty(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('propertyId', ParseUUIDPipe) propertyId: string,
+    @Body() dto: UpdatePropertyDto,
+  ) {
+    return this.propertiesService.updateProperty(
+      tenant.tenantId,
+      propertyId,
+      dto,
+    );
+  }
+
+  @Delete(':propertyId')
+  @RequirePermissions('property.archive')
+  @ApiOperation({ summary: 'Archive (soft-delete) a property' })
+  archiveProperty(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('propertyId', ParseUUIDPipe) propertyId: string,
+  ) {
+    return this.propertiesService.archiveProperty(tenant.tenantId, propertyId);
   }
 
   @Post()
@@ -110,6 +148,23 @@ export class PropertiesController {
     @Param('propertyId', ParseUUIDPipe) propertyId: string,
   ) {
     return this.propertiesService.listBuildings(tenant.tenantId, propertyId);
+  }
+
+  @Patch(':propertyId/buildings/:buildingId')
+  @RequirePermissions('room.update')
+  @ApiOperation({ summary: 'Rename a building' })
+  updateBuilding(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('propertyId', ParseUUIDPipe) propertyId: string,
+    @Param('buildingId', ParseUUIDPipe) buildingId: string,
+    @Body() dto: CreateBuildingDto,
+  ) {
+    return this.propertiesService.updateBuilding(
+      tenant.tenantId,
+      propertyId,
+      buildingId,
+      dto.name,
+    );
   }
 
   @Post(':propertyId/buildings/:buildingId/floors')
@@ -212,5 +267,39 @@ export class PropertiesController {
     @Param('propertyId', ParseUUIDPipe) propertyId: string,
   ) {
     return this.propertiesService.listBeds(tenant.tenantId, propertyId);
+  }
+
+  @Patch(':propertyId/rooms/:roomId')
+  @RequirePermissions('room.update')
+  @ApiOperation({ summary: 'Update room details, rent, or status' })
+  updateRoom(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('propertyId', ParseUUIDPipe) propertyId: string,
+    @Param('roomId', ParseUUIDPipe) roomId: string,
+    @Body() dto: UpdateRoomDto,
+  ) {
+    return this.propertiesService.updateRoom(
+      tenant.tenantId,
+      propertyId,
+      roomId,
+      dto,
+    );
+  }
+
+  @Patch(':propertyId/beds/:bedId')
+  @RequirePermissions('room.update')
+  @ApiOperation({ summary: 'Update bed status (ACTIVE/BLOCKED/MAINTENANCE/RETIRED)' })
+  updateBed(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('propertyId', ParseUUIDPipe) propertyId: string,
+    @Param('bedId', ParseUUIDPipe) bedId: string,
+    @Body() dto: UpdateBedDto,
+  ) {
+    return this.propertiesService.updateBed(
+      tenant.tenantId,
+      propertyId,
+      bedId,
+      dto,
+    );
   }
 }

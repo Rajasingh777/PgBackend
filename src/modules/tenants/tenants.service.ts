@@ -1,5 +1,7 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
+import { TenantContext } from '../../common/decorators/current-user.decorator';
+import { AuditService } from '../../database/audit.service';
 import { DatabaseService } from '../../database/database.service';
 import {
   AddTenantMemberDto,
@@ -9,7 +11,10 @@ import {
 
 @Injectable()
 export class TenantsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
   async getProfile(tenantId: string) {
     return this.db.withTenant(tenantId, async (client) => {
@@ -149,6 +154,162 @@ export class TenantsService {
         [tenantId, userId],
       );
       return res.rows[0];
+    });
+  }
+
+  async updateMemberStatus(
+    tenantId: string,
+    membershipId: string,
+    status: 'ACTIVE' | 'REVOKED',
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const cur = await client.query<{ is_owner: boolean }>(
+        `SELECT is_owner FROM tenant_memberships WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, membershipId],
+      );
+      if (cur.rows.length === 0) {
+        throw new NotFoundException('Organization member not found');
+      }
+      if (cur.rows[0].is_owner && status === 'REVOKED') {
+        throw new ForbiddenException('Organization owner cannot be deactivated');
+      }
+
+      const res = await client.query(
+        `UPDATE tenant_memberships SET status = $3
+         WHERE tenant_id = $1 AND id = $2
+         RETURNING id AS membership_id, tenant_id, user_id, is_owner, status, created_at`,
+        [tenantId, membershipId, status],
+      );
+      await this.audit.log(client, {
+        tenantId,
+        action: 'tenant.member.status_update',
+        resourceType: 'tenant_memberships',
+        resourceId: membershipId,
+        newValues: { status },
+      });
+      return res.rows[0];
+    });
+  }
+
+  async getAuditLogs(tenantId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT id, tenant_id, property_id, actor_id, action, resource_type, resource_id, old_values, new_values, request_id, ip, created_at
+         FROM audit_logs
+         WHERE tenant_id = $1
+         ORDER BY created_at DESC
+         LIMIT 100`,
+        [tenantId],
+      );
+      return res.rows;
+    });
+  }
+
+  async resetMemberPassword(
+    tenant: TenantContext,
+    actorId: string,
+    membershipId: string,
+    newPassword: string,
+    confirmNewPassword: string,
+  ) {
+    if (newPassword !== confirmNewPassword) {
+      throw new BadRequestException('New password and confirm password do not match');
+    }
+
+    const member = await this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query<{ user_id: string; is_owner: boolean }>(
+        `SELECT user_id, is_owner FROM tenant_memberships WHERE tenant_id = $1 AND id = $2`,
+        [tenant.tenantId, membershipId],
+      );
+      if (res.rows.length === 0) {
+        throw new NotFoundException('Organization member not found');
+      }
+      if (res.rows[0].is_owner) {
+        throw new ForbiddenException(
+          'Cannot reset Organization Owner password from tenant panel',
+        );
+      }
+      return res.rows[0];
+    });
+
+    const passwordHash = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+    });
+
+    await this.db.withAuth(async (client) => {
+      await client.query(
+        `UPDATE users SET password_hash = $2, failed_login_count = 0, locked_until = NULL WHERE id = $1`,
+        [member.user_id, passwordHash],
+      );
+      await client.query(
+        `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [member.user_id],
+      );
+    });
+
+    await this.db.withTenant(tenant.tenantId, async (client) => {
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        actorId,
+        action: 'tenant.member.password_reset',
+        resourceType: 'tenant_memberships',
+        resourceId: membershipId,
+        newValues: { userId: member.user_id },
+      });
+    });
+
+    return { reset: true, membershipId, userId: member.user_id };
+  }
+
+  async getContext(tenant: TenantContext) {
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const tRes = await client.query(
+        `SELECT t.id, t.name, t.slug, t.status, ts.timezone, ts.currency, ts.settings
+         FROM tenants t
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+         WHERE t.id = $1`,
+        [tenant.tenantId],
+      );
+      const propRes = await client.query(
+        `SELECT id, code, name, property_type, city, status
+         FROM properties
+         WHERE tenant_id = $1
+           AND deleted_at IS NULL
+           AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+         ORDER BY name ASC`,
+        [tenant.tenantId, tenant.propertyIds],
+      );
+
+      const settingsObj =
+        (tRes.rows[0]?.settings as Record<string, unknown> | undefined) ?? {};
+      const enabledModules = (settingsObj.enabledModules as
+        | Record<string, boolean>
+        | undefined) ?? {
+        dashboard: true,
+        properties: true,
+        residents: true,
+        finance: true,
+        expenses: true,
+        complaints: true,
+        gatePass: true,
+        visitors: true,
+        assets: true,
+        utilities: true,
+        mess: true,
+        laundry: true,
+        housekeeping: true,
+        staff: true,
+        approvals: true,
+        reports: true,
+      };
+
+      return {
+        tenant: tRes.rows[0] ?? null,
+        isOwner: tenant.isOwner,
+        permissions: tenant.permissions,
+        enabledModules,
+        properties: propRes.rows,
+      };
     });
   }
 }

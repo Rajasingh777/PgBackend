@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { TenantContext } from '../../common/decorators/current-user.decorator';
+import { AuditService } from '../../database/audit.service';
 import { DatabaseService } from '../../database/database.service';
 import {
   ApproveExpenseDto,
@@ -7,11 +8,15 @@ import {
   CreateExpenseDto,
   CreateVendorDto,
   RecordVendorPaymentDto,
+  UpdateVendorDto,
 } from './dto/expenses.dto';
 
 @Injectable()
 export class ExpensesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
   private assertPropertyScope(tenant: TenantContext, propertyId: string) {
     if (
@@ -32,13 +37,32 @@ export class ExpensesService {
     });
   }
 
-  async listVendors(tenantId: string) {
+  async listVendors(tenantId: string, search?: string) {
     return this.db.withTenant(tenantId, async (client) => {
+      const q = search ? `%${search}%` : null;
       const res = await client.query(
-        `SELECT * FROM vendors WHERE tenant_id = $1 ORDER BY name`,
-        [tenantId],
+        `SELECT * FROM vendors
+         WHERE tenant_id = $1
+           AND ($2::text IS NULL OR name ILIKE $2 OR phone ILIKE $2)
+         ORDER BY name`,
+        [tenantId, q],
       );
       return res.rows;
+    });
+  }
+
+  async updateVendor(tenantId: string, vendorId: string, dto: UpdateVendorDto) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE vendors
+         SET name = coalesce($3, name),
+             phone = coalesce($4, phone)
+         WHERE tenant_id = $1 AND id = $2
+         RETURNING *`,
+        [tenantId, vendorId, dto.name ?? null, dto.phone ?? null],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Vendor not found');
+      return res.rows[0];
     });
   }
 
@@ -62,8 +86,13 @@ export class ExpensesService {
     });
   }
 
-  async listExpenses(tenant: TenantContext, propertyId?: string) {
+  async listExpenses(
+    tenant: TenantContext,
+    propertyId?: string,
+    filters?: { approvalStatus?: string; search?: string },
+  ) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    const search = filters?.search ? `%${filters.search}%` : null;
     return this.db.withTenant(tenant.tenantId, async (client) => {
       const res = await client.query(
         `SELECT e.*, ec.name AS category_name, v.name AS vendor_name
@@ -73,8 +102,16 @@ export class ExpensesService {
          WHERE e.tenant_id = $1
            AND ($2::uuid IS NULL OR e.property_id = $2)
            AND ($3::uuid[] IS NULL OR e.property_id = ANY($3::uuid[]))
+           AND ($4::text IS NULL OR e.approval_status = $4)
+           AND ($5::text IS NULL OR e.description ILIKE $5 OR ec.name ILIKE $5 OR v.name ILIKE $5)
          ORDER BY e.expense_date DESC`,
-        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+        [
+          tenant.tenantId,
+          propertyId ?? null,
+          tenant.propertyIds,
+          filters?.approvalStatus ?? null,
+          search,
+        ],
       );
       return res.rows;
     });
@@ -128,6 +165,16 @@ export class ExpensesService {
          RETURNING *`,
         [dto.approvalStatus, actorId, expenseId, tenant.tenantId],
       );
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        propertyId: cur.rows[0].property_id,
+        actorId,
+        action: `expense.${dto.approvalStatus.toLowerCase()}`,
+        resourceType: 'expenses',
+        resourceId: expenseId,
+        oldValues: { approval_status: 'PENDING' },
+        newValues: { approval_status: dto.approvalStatus },
+      });
       return res.rows[0];
     });
   }
@@ -147,6 +194,13 @@ export class ExpensesService {
           dto.idempotencyKey,
         ],
       );
+      await this.audit.log(client, {
+        tenantId,
+        action: 'expense.vendor_payment.record',
+        resourceType: 'vendor_payments',
+        resourceId: res.rows[0].id,
+        newValues: { expenseId: dto.expenseId, amount: dto.amount, reference: dto.reference ?? null },
+      });
       return res.rows[0];
     });
   }

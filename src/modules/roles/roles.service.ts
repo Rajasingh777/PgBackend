@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { TenantContext } from '../../common/decorators/current-user.decorator';
+import { AuditService } from '../../database/audit.service';
 import { DatabaseService } from '../../database/database.service';
 import {
   AssignRoleDto,
@@ -59,7 +60,10 @@ const DEFAULT_PERMISSIONS: Array<[string, string, string]> = [
 
 @Injectable()
 export class RolesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
   async seedPermissions() {
     return this.db.withPlatform(async (client) => {
@@ -114,6 +118,30 @@ export class RolesService {
     });
   }
 
+  async renameRole(tenantId: string, roleId: string, name: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE roles SET name = $3 WHERE tenant_id = $1 AND id = $2 RETURNING id, name, is_system_role`,
+        [tenantId, roleId, name],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Role not found');
+      return res.rows[0];
+    });
+  }
+
+  async deleteRole(tenantId: string, roleId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `DELETE FROM roles WHERE tenant_id = $1 AND id = $2 AND is_system_role = false RETURNING id`,
+        [tenantId, roleId],
+      );
+      if (res.rows.length === 0) {
+        throw new NotFoundException('Role not found or is a system role');
+      }
+      return { deleted: true, id: roleId };
+    });
+  }
+
   async setRolePermissions(
     tenant: TenantContext,
     roleId: string,
@@ -161,6 +189,14 @@ export class RolesService {
         );
       }
 
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        action: 'role.permissions.update',
+        resourceType: 'roles',
+        resourceId: roleId,
+        newValues: { permissionKeys: dto.permissionKeys },
+      });
+
       return { roleId, permissions: dto.permissionKeys };
     });
   }
@@ -193,6 +229,15 @@ export class RolesService {
           grantedByUserId,
         ],
       );
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        propertyId: dto.propertyId ?? null,
+        actorId: grantedByUserId,
+        action: 'role.assign',
+        resourceType: 'user_role_assignments',
+        resourceId: res.rows[0].id,
+        newValues: dto,
+      });
       return res.rows[0];
     });
   }

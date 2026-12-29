@@ -209,6 +209,16 @@ export class CreateMessMenuDto {
 }
 
 export class CreateEmployeeDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Optional link to tenant_memberships' })
+  @IsOptional()
+  @IsUUID()
+  membershipId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Job designation UUID' })
+  @IsOptional()
+  @IsUUID()
+  designationId?: string;
+
   @ApiProperty({ example: 'EMP-001' })
   @IsString()
   @IsNotEmpty()
@@ -223,6 +233,11 @@ export class CreateEmployeeDto {
   @IsOptional()
   @IsString()
   phone?: string;
+
+  @ApiPropertyOptional({ example: '2027-01-01' })
+  @IsOptional()
+  @IsDateString()
+  joinedOn?: string;
 
   @ApiPropertyOptional({ example: 18000 })
   @IsOptional()
@@ -406,4 +421,26 @@ export class CreateAssetRepairDto {
   @IsNumber()
   @Min(0)
   estimate?: number;
+}
+
+export class GenerateElectricityBillDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  roomId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  readingId!: string;
+
+  @ApiProperty({ enum: ['ROOM_INVOICE', 'RESIDENT_SHARES'] })
+  @IsIn(['ROOM_INVOICE', 'RESIDENT_SHARES'])
+  splitMode!: 'ROOM_INVOICE' | 'RESIDENT_SHARES';
+
+  @ApiProperty({ example: '2027-01-05' })
+  @IsDateString()
+  dueDate!: string;
 }

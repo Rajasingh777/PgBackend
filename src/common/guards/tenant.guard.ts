@@ -46,23 +46,6 @@ export class TenantGuard implements CanActivate {
             throw new ForbiddenException('Root Platform Owner account is not active');
           }
 
-          const reason =
-            (request.headers['x-audit-reason'] as string | undefined)?.trim() ||
-            `Root Owner accessed ${request.method} ${request.originalUrl}`;
-
-          await client.query(
-            `INSERT INTO platform_audit_logs (platform_user_id, tenant_id, action, resource_type, reason, request_id, ip)
-             VALUES ($1, $2, $3, 'tenant_api', $4, $5, $6)`,
-            [
-              user.platformUserId,
-              tenantId,
-              `${request.method} ${request.route?.path ?? request.path}`.slice(0, 120),
-              reason,
-              uuidv4(),
-              request.ip ?? null,
-            ],
-          );
-
           return {
             tenantId,
             membershipId: user.platformUserId!,

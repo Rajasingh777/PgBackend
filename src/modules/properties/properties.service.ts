@@ -11,24 +11,80 @@ import {
   CreateFloorDto,
   CreatePropertyDto,
   CreateRoomDto,
+  UpdateBedDto,
+  UpdatePropertyDto,
+  UpdateRoomDto,
 } from './dto/properties.dto';
 
 @Injectable()
 export class PropertiesService {
   constructor(private readonly db: DatabaseService) {}
 
-  async listProperties(tenant: TenantContext) {
+  async listProperties(
+    tenant: TenantContext,
+    filters?: { search?: string; status?: string },
+  ) {
     return this.db.withTenant(tenant.tenantId, async (client) => {
+      const search = filters?.search ? `%${filters.search}%` : null;
       const res = await client.query(
         `SELECT id, code, name, property_type, address, city, state, pincode, contact_phone, bed_capacity_limit, status, created_at
          FROM properties
          WHERE tenant_id = $1
            AND deleted_at IS NULL
            AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+           AND ($3::text IS NULL OR status = $3)
+           AND ($4::text IS NULL OR name ILIKE $4 OR code ILIKE $4 OR city ILIKE $4)
          ORDER BY created_at DESC`,
-        [tenant.tenantId, tenant.propertyIds],
+        [tenant.tenantId, tenant.propertyIds, filters?.status ?? null, search],
       );
       return res.rows;
+    });
+  }
+
+  async updateProperty(
+    tenantId: string,
+    propertyId: string,
+    dto: UpdatePropertyDto,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE properties
+         SET name = coalesce($3, name),
+             address = coalesce($4, address),
+             city = coalesce($5, city),
+             state = coalesce($6, state),
+             pincode = coalesce($7, pincode),
+             contact_phone = coalesce($8, contact_phone),
+             status = coalesce($9, status)
+         WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+         RETURNING *`,
+        [
+          tenantId,
+          propertyId,
+          dto.name ?? null,
+          dto.address ?? null,
+          dto.city ?? null,
+          dto.state ?? null,
+          dto.pincode ?? null,
+          dto.contactPhone ?? null,
+          dto.status ?? null,
+        ],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Property not found');
+      return res.rows[0];
+    });
+  }
+
+  async archiveProperty(tenantId: string, propertyId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE properties SET status = 'ARCHIVED', deleted_at = now()
+         WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+         RETURNING id, status, deleted_at`,
+        [tenantId, propertyId],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Property not found');
+      return res.rows[0];
     });
   }
 
@@ -119,6 +175,22 @@ export class PropertiesService {
         [tenantId, propertyId],
       );
       return res.rows;
+    });
+  }
+
+  async updateBuilding(
+    tenantId: string,
+    propertyId: string,
+    buildingId: string,
+    name: string,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE buildings SET name = $4 WHERE tenant_id = $1 AND property_id = $2 AND id = $3 RETURNING *`,
+        [tenantId, propertyId, buildingId, name],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Building not found');
+      return res.rows[0];
     });
   }
 
@@ -250,6 +322,56 @@ export class PropertiesService {
         [tenantId, propertyId],
       );
       return res.rows;
+    });
+  }
+
+  async updateRoom(
+    tenantId: string,
+    propertyId: string,
+    roomId: string,
+    dto: UpdateRoomDto,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE rooms
+         SET category = coalesce($4, category),
+             base_rent = coalesce($5, base_rent),
+             is_ac = coalesce($6, is_ac),
+             has_attached_bath = coalesce($7, has_attached_bath),
+             status = coalesce($8, status)
+         WHERE tenant_id = $1 AND property_id = $2 AND id = $3
+         RETURNING *`,
+        [
+          tenantId,
+          propertyId,
+          roomId,
+          dto.category ?? null,
+          dto.baseRent ?? null,
+          dto.isAc ?? null,
+          dto.hasAttachedBath ?? null,
+          dto.status ?? null,
+        ],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Room not found');
+      return res.rows[0];
+    });
+  }
+
+  async updateBed(
+    tenantId: string,
+    propertyId: string,
+    bedId: string,
+    dto: UpdateBedDto,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE beds SET status = coalesce($4, status)
+         WHERE tenant_id = $1 AND property_id = $2 AND id = $3
+         RETURNING *`,
+        [tenantId, propertyId, bedId, dto.status ?? null],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Bed not found');
+      return res.rows[0];
     });
   }
 }

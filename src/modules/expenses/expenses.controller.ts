@@ -22,7 +22,9 @@ import {
   CurrentUser,
   TenantContext,
 } from '../../common/decorators/current-user.decorator';
+import { RequireModule } from '../../common/decorators/module.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { ModuleEntitlementGuard } from '../../common/guards/module-entitlement.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
@@ -31,6 +33,7 @@ import {
   CreateExpenseDto,
   CreateVendorDto,
   RecordVendorPaymentDto,
+  UpdateVendorDto,
 } from './dto/expenses.dto';
 import { ExpensesService } from './expenses.service';
 
@@ -41,7 +44,8 @@ import { ExpensesService } from './expenses.service';
   description: 'Organization (Tenant) UUID — enforced via PostgreSQL RLS',
   required: true,
 })
-@UseGuards(TenantGuard, PermissionsGuard)
+@RequireModule('expenses')
+@UseGuards(TenantGuard, ModuleEntitlementGuard, PermissionsGuard)
 @Controller('expenses')
 export class ExpensesController {
   constructor(private readonly expensesService: ExpensesService) {}
@@ -58,9 +62,24 @@ export class ExpensesController {
 
   @Get('vendors')
   @RequirePermissions('expense.view')
-  @ApiOperation({ summary: 'List vendors' })
-  listVendors(@CurrentTenant() tenant: TenantContext) {
-    return this.expensesService.listVendors(tenant.tenantId);
+  @ApiQuery({ name: 'search', required: false })
+  @ApiOperation({ summary: 'List vendors with optional search filter' })
+  listVendors(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('search') search?: string,
+  ) {
+    return this.expensesService.listVendors(tenant.tenantId, search);
+  }
+
+  @Patch('vendors/:id')
+  @RequirePermissions('expense.create')
+  @ApiOperation({ summary: 'Update vendor name or phone' })
+  updateVendor(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateVendorDto,
+  ) {
+    return this.expensesService.updateVendor(tenant.tenantId, id, dto);
   }
 
   @Post('categories')
@@ -83,12 +102,19 @@ export class ExpensesController {
   @Get()
   @RequirePermissions('expense.view')
   @ApiQuery({ name: 'propertyId', required: false })
-  @ApiOperation({ summary: 'List property expenses' })
+  @ApiQuery({ name: 'approvalStatus', required: false, enum: ['PENDING', 'APPROVED', 'REJECTED'] })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiOperation({ summary: 'List property expenses with status and search filters' })
   listExpenses(
     @CurrentTenant() tenant: TenantContext,
     @Query('propertyId') propertyId?: string,
+    @Query('approvalStatus') approvalStatus?: string,
+    @Query('search') search?: string,
   ) {
-    return this.expensesService.listExpenses(tenant, propertyId);
+    return this.expensesService.listExpenses(tenant, propertyId, {
+      approvalStatus,
+      search,
+    });
   }
 
   @Post()

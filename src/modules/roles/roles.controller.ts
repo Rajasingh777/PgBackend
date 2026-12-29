@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -88,6 +90,33 @@ export class RolesController {
     @Body() dto: CreateRoleDto,
   ) {
     return this.rolesService.createRole(tenant.tenantId, dto);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @UseGuards(TenantGuard, PermissionsGuard)
+  @RequirePermissions('role.update')
+  @Patch('roles/:roleId')
+  @ApiOperation({ summary: 'Rename a custom role' })
+  renameRole(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('roleId', ParseUUIDPipe) roleId: string,
+    @Body() dto: CreateRoleDto,
+  ) {
+    return this.rolesService.renameRole(tenant.tenantId, roleId, dto.name);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @UseGuards(TenantGuard, PermissionsGuard)
+  @RequirePermissions('role.update')
+  @Delete('roles/:roleId')
+  @ApiOperation({ summary: 'Delete an unused custom role' })
+  deleteRole(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('roleId', ParseUUIDPipe) roleId: string,
+  ) {
+    return this.rolesService.deleteRole(tenant.tenantId, roleId);
   }
 
   @ApiBearerAuth('JWT-auth')

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -32,6 +33,8 @@ import {
   CreateAgreementDto,
   CreateBookingDto,
   CreateResidentDto,
+  TransferBedDto,
+  UpdateBookingStatusDto,
   UpdateResidentStatusDto,
 } from './dto/residents.dto';
 import { ResidentsService } from './residents.service';
@@ -51,16 +54,55 @@ export class ResidentsController {
   @Get('residents')
   @RequirePermissions('resident.view')
   @ApiQuery({ name: 'propertyId', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'status', required: false })
   @ApiOperation({
     summary: 'List residents with current bed/room allocation',
     description:
-      'Required permission: `resident.view`. Scoped to authorized properties.',
+      'Required permission: `resident.view`. Scoped to authorized properties. Supports `search` and `status` filters.',
   })
   listResidents(
     @CurrentTenant() tenant: TenantContext,
     @Query('propertyId') propertyId?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
   ) {
-    return this.residentsService.listResidents(tenant, propertyId);
+    return this.residentsService.listResidents(tenant, propertyId, {
+      search,
+      status,
+    });
+  }
+
+  @Patch('residents/:id')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Update resident profile details' })
+  updateResident(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: Partial<CreateResidentDto>,
+  ) {
+    return this.residentsService.updateResident(tenant, id, dto);
+  }
+
+  @Get('residents/:id')
+  @RequirePermissions('resident.view')
+  @ApiOperation({ summary: 'View full resident details and status history' })
+  getResident(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.residentsService.getResident(tenant, id);
+  }
+
+  @Delete('residents/:id')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Archive (soft-delete) a resident' })
+  archiveResident(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.residentsService.archiveResident(tenant, id, user.userId);
   }
 
   @Post('residents')
@@ -210,5 +252,43 @@ export class ResidentsController {
     @Body() dto: CreateAgreementDto,
   ) {
     return this.residentsService.createAgreement(tenant.tenantId, id, dto);
+  }
+
+  @Patch('bookings/:id/status')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Cancel or update bed booking status' })
+  updateBookingStatus(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateBookingStatusDto,
+  ) {
+    return this.residentsService.updateBookingStatus(tenant, id, dto);
+  }
+
+  @Get('allocations')
+  @RequirePermissions('room.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiOperation({ summary: 'List bed allocations (active & historical stays)' })
+  listAllocations(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.residentsService.listAllocations(tenant, propertyId, status);
+  }
+
+  @Post('allocations/transfer')
+  @RequirePermissions('room.transfer')
+  @ApiOperation({
+    summary: 'Transfer resident from current active bed to a new bed (transactional)',
+    description:
+      'SRS 12.2: Ends current ACTIVE allocation and activates new bed in one transaction, preserving historical allocation.',
+  })
+  transferBed(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: TransferBedDto,
+  ) {
+    return this.residentsService.transferBed(tenant, dto);
   }
 }

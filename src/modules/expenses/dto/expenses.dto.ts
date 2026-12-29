@@ -22,6 +22,19 @@ export class CreateVendorDto {
   phone?: string;
 }
 
+export class UpdateVendorDto {
+  @ApiPropertyOptional({ example: 'Noida Electricals & Hardware' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  name?: string;
+
+  @ApiPropertyOptional({ example: '+919811113344' })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+}
+
 export class CreateExpenseCategoryDto {
   @ApiProperty({ example: 'Electricity' })
   @IsString()

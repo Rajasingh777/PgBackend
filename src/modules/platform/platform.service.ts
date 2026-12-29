@@ -638,6 +638,36 @@ export class PlatformService {
   }
 
   // ---- Platform Roles & Permissions ----
+  async seedPlatformPermissions() {
+    const defaults = [
+      'platform.dashboard.view',
+      'platform.tenants.view',
+      'platform.tenants.manage',
+      'platform.tenants.modules',
+      'platform.subscriptions.view',
+      'platform.subscriptions.manage',
+      'platform.plans.manage',
+      'platform.users.view',
+      'platform.users.manage',
+      'platform.roles.manage',
+      'platform.settings.manage',
+      'platform.audit.view',
+    ];
+    return this.db.withPlatform(async (client) => {
+      for (const key of defaults) {
+        await client.query(
+          `INSERT INTO platform_permissions (permission_key) VALUES ($1)
+           ON CONFLICT (permission_key) DO NOTHING`,
+          [key],
+        );
+      }
+      const res = await client.query(
+        `SELECT id, permission_key FROM platform_permissions ORDER BY permission_key`,
+      );
+      return res.rows;
+    });
+  }
+
   async listPlatformPermissions() {
     return this.db.withPlatform(async (client) => {
       const res = await client.query(
@@ -768,5 +798,114 @@ export class PlatformService {
       );
       return { platformUserId: targetPlatformUserId, roleId };
     });
+  }
+
+  async getTenantModules(tenantId: string) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query<{ settings: Record<string, unknown> }>(
+        `SELECT settings FROM tenant_settings WHERE tenant_id = $1`,
+        [tenantId],
+      );
+      if (res.rows.length === 0) {
+        throw new NotFoundException('Organization settings not found');
+      }
+      return (
+        (res.rows[0].settings?.enabledModules as Record<string, boolean>) ?? {
+          dashboard: true,
+          properties: true,
+          residents: true,
+          finance: true,
+          expenses: true,
+          complaints: true,
+          gatePass: true,
+          visitors: true,
+          assets: true,
+          utilities: true,
+          mess: true,
+          laundry: true,
+          housekeeping: true,
+          staff: true,
+          approvals: true,
+          reports: true,
+        }
+      );
+    });
+  }
+
+  async updateTenantModules(
+    platformUserId: string,
+    tenantId: string,
+    modules: Record<string, boolean>,
+    reason: string,
+    ip?: string,
+  ) {
+    return this.db.withPlatform(async (client) => {
+      const res = await client.query(
+        `UPDATE tenant_settings
+         SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{enabledModules}', $2::jsonb, true)
+         WHERE tenant_id = $1
+         RETURNING tenant_id, settings`,
+        [tenantId, JSON.stringify(modules)],
+      );
+      if (res.rows.length === 0) {
+        throw new NotFoundException('Organization not found');
+      }
+
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, tenant_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, $2, 'platform.tenant_modules.update', 'tenant_settings', $2, $3, $4, $5)`,
+        [platformUserId, tenantId, reason, uuidv4(), ip ?? null],
+      );
+
+      return { tenantId, enabledModules: modules };
+    });
+  }
+
+  async resetAnyUserPassword(
+    platformUserId: string,
+    targetUserId: string,
+    newPassword: string,
+    confirmNewPassword: string,
+    reason?: string,
+    ip?: string,
+  ) {
+    if (newPassword !== confirmNewPassword) {
+      throw new BadRequestException('New password and confirm password do not match');
+    }
+    const passwordHash = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+    });
+
+    await this.db.withAuth(async (client) => {
+      const res = await client.query(
+        `UPDATE users
+         SET password_hash = $2, failed_login_count = 0, locked_until = NULL
+         WHERE id = $1 RETURNING id`,
+        [targetUserId, passwordHash],
+      );
+      if (res.rows.length === 0) {
+        throw new NotFoundException('User not found');
+      }
+      await client.query(
+        `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [targetUserId],
+      );
+    });
+
+    await this.db.withPlatform(async (client) => {
+      await client.query(
+        `INSERT INTO platform_audit_logs (platform_user_id, action, resource_type, resource_id, reason, request_id, ip)
+         VALUES ($1, 'platform.user.password_reset', 'users', $2, $3, $4, $5)`,
+        [
+          platformUserId,
+          targetUserId,
+          reason?.trim() || 'Password reset by Root Admin',
+          uuidv4(),
+          ip ?? null,
+        ],
+      );
+    });
+
+    return { reset: true, userId: targetUserId };
   }
 }

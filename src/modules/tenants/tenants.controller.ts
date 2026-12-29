@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiHeader,
@@ -6,7 +15,9 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
+  AuthUser,
   CurrentTenant,
+  CurrentUser,
   TenantContext,
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
@@ -14,6 +25,8 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
   AddTenantMemberDto,
+  ResetMemberPasswordDto,
+  UpdateMemberStatusDto,
   UpdateTenantProfileDto,
   UpdateTenantSettingsDto,
 } from './dto/tenants.dto';
@@ -30,6 +43,16 @@ import { TenantsService } from './tenants.service';
 @Controller('tenant')
 export class TenantsController {
   constructor(private readonly tenantsService: TenantsService) {}
+
+  @Get('context')
+  @ApiOperation({
+    summary: 'Get organization navigation context (authorized PGs + Root-configured enabledModules + permissions)',
+    description:
+      'SRS 3.5 Rules: Returns the user’s authorized properties (for the PG switcher), effective permissions, and Root-Owner-configured `enabledModules` so the frontend builds the sidebar dynamically.',
+  })
+  getContext(@CurrentTenant() tenant: TenantContext) {
+    return this.tenantsService.getContext(tenant);
+  }
 
   @Get('profile')
   @RequirePermissions('tenant.profile.view')
@@ -114,5 +137,57 @@ export class TenantsController {
     @Body() dto: AddTenantMemberDto,
   ) {
     return this.tenantsService.addMember(tenant.tenantId, dto);
+  }
+
+  @Patch('members/:membershipId/status')
+  @RequirePermissions('role.assign')
+  @ApiOperation({
+    summary: 'Activate or deactivate (revoke) an organization member',
+    description:
+      'Required permission: `role.assign`. Setting status to `REVOKED` immediately blocks organization access in TenantGuard. Organization owner cannot be deactivated.',
+  })
+  updateMemberStatus(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
+    @Body() dto: UpdateMemberStatusDto,
+  ) {
+    return this.tenantsService.updateMemberStatus(
+      tenant.tenantId,
+      membershipId,
+      dto.status,
+    );
+  }
+
+  @Get('audit-logs')
+  @RequirePermissions('role.view')
+  @ApiOperation({
+    summary: 'View organization audit logs',
+    description:
+      'SRS 10.4 Rules: `audit_logs` is append-only (UPDATE/DELETE forbidden by DB trigger).',
+  })
+  getAuditLogs(@CurrentTenant() tenant: TenantContext) {
+    return this.tenantsService.getAuditLogs(tenant.tenantId);
+  }
+
+  @Patch('members/:membershipId/reset-password')
+  @RequirePermissions('role.assign')
+  @ApiOperation({
+    summary: 'Reset password for a non-owner member in this organization',
+    description:
+      'Organization Super Admin / authorized admin can reset password for lower (non-owner) members in their organization and revoke active sessions.',
+  })
+  resetMemberPassword(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
+    @Body() dto: ResetMemberPasswordDto,
+  ) {
+    return this.tenantsService.resetMemberPassword(
+      tenant,
+      user.userId,
+      membershipId,
+      dto.newPassword,
+      dto.confirmNewPassword,
+    );
   }
 }

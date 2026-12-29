@@ -184,3 +184,27 @@ export class CreateAgreementDto {
   @IsUUID()
   attachmentId?: string;
 }
+
+export class UpdateBookingStatusDto {
+  @ApiProperty({ enum: ['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'] })
+  @IsIn(['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'])
+  status!: string;
+}
+
+export class TransferBedDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  propertyId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  residentId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  newBedId!: string;
+
+  @ApiProperty({ example: '2027-02-01' })
+  @IsDateString()
+  transferDate!: string;
+}

@@ -24,12 +24,14 @@ import {
   CreateSubscriptionInvoiceDto,
   CreateTenantDto,
   RecordSubscriptionPaymentDto,
+  ResetUserPasswordDto,
   SetPlanFeaturesDto,
   SetPlatformRolePermissionsDto,
   TenantAuditQueryDto,
   UpdatePlatformSettingDto,
   UpdatePlatformUserStatusDto,
   UpdateSubscriptionStatusDto,
+  UpdateTenantModulesDto,
   UpdateTenantStatusDto,
   UpsertSubscriptionPlanDto,
 } from './dto/platform.dto';
@@ -350,6 +352,18 @@ export class PlatformController {
 
   @ApiBearerAuth('JWT-auth')
   @RootOnly()
+  @Post('permissions/seed')
+  @ApiOperation({
+    summary: 'Seed standard platform permissions (Root Owner Only)',
+    description:
+      'Idempotently seeds standard `platform.*` permissions so the UI can display checkboxes without manual key entry.',
+  })
+  seedPlatformPermissions() {
+    return this.platformService.seedPlatformPermissions();
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
   @Get('permissions')
   @ApiOperation({ summary: 'List platform-level permissions (Root Owner Only)' })
   listPlatformPermissions() {
@@ -428,6 +442,65 @@ export class PlatformController {
       user.platformUserId!,
       targetId,
       dto.roleId,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('tenants/:tenantId/modules')
+  @ApiOperation({
+    summary: 'Get enabled modules for an organization (Root Owner Only)',
+    description:
+      'SRS 2.2 & 3.5: Root Admin decides which modules are visible/enabled for the organization Super Admin.',
+  })
+  getTenantModules(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    return this.platformService.getTenantModules(tenantId);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Put('tenants/:tenantId/modules')
+  @ApiOperation({
+    summary: 'Configure enabled modules for an organization (Root Owner Only)',
+    description:
+      'SRS 2.2 & 3.5: Root Admin enables/disables specific modules for an organization Super Admin and logs to `platform_audit_logs`.',
+  })
+  updateTenantModules(
+    @CurrentUser() user: AuthUser,
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Body() dto: UpdateTenantModulesDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.updateTenantModules(
+      user.platformUserId!,
+      tenantId,
+      dto.modules,
+      dto.reason,
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Patch('users/:userId/reset-password')
+  @ApiOperation({
+    summary: 'Reset password for ANY user on the platform (Root Owner Only)',
+    description:
+      'SRS 2.2: Root Admin can reset the password of any user (platform staff, org owners, employees, residents) and revokes existing sessions.',
+  })
+  resetAnyUserPassword(
+    @CurrentUser() user: AuthUser,
+    @Param('userId', ParseUUIDPipe) targetUserId: string,
+    @Body() dto: ResetUserPasswordDto,
+    @Req() req: Request,
+  ) {
+    return this.platformService.resetAnyUserPassword(
+      user.platformUserId!,
+      targetUserId,
+      dto.newPassword,
+      dto.confirmNewPassword,
+      dto.reason,
       req.ip,
     );
   }

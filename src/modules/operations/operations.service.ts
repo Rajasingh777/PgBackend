@@ -1,5 +1,7 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { v4 as uuidv4 } from 'uuid';
 import { TenantContext } from '../../common/decorators/current-user.decorator';
+import { AuditService } from '../../database/audit.service';
 import { DatabaseService } from '../../database/database.service';
 import {
   CreateAssetDto,
@@ -16,6 +18,7 @@ import {
   CreateMeterReadingDto,
   CreateStockTxnDto,
   CreateUtilityMeterDto,
+  GenerateElectricityBillDto,
   LogVisitorDto,
   MarkAttendanceDto,
   UpdateComplaintStatusDto,
@@ -24,7 +27,10 @@ import {
 
 @Injectable()
 export class OperationsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
   private assertPropertyScope(tenant: TenantContext, propertyId: string) {
     if (
@@ -36,20 +42,41 @@ export class OperationsService {
   }
 
   // ---- Complaints ----
-  async listComplaints(tenant: TenantContext, propertyId?: string) {
+  async listComplaints(
+    tenant: TenantContext,
+    propertyId?: string,
+    filters?: { status?: string; priority?: string; category?: string; search?: string },
+  ) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    const search = filters?.search ? `%${filters.search}%` : null;
     return this.db.withTenant(tenant.tenantId, async (client) => {
       const res = await client.query(
-        `SELECT * FROM complaints
-         WHERE tenant_id = $1
-           AND ($2::uuid IS NULL OR property_id = $2)
-           AND ($3::uuid[] IS NULL OR property_id = ANY($3::uuid[]))
-         ORDER BY created_at DESC`,
-        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+        `SELECT c.*, r.full_name AS resident_name, rm.room_number
+         FROM complaints c
+         LEFT JOIN residents r ON r.id = c.resident_id
+         LEFT JOIN rooms rm ON rm.id = c.room_id
+         WHERE c.tenant_id = $1
+           AND ($2::uuid IS NULL OR c.property_id = $2)
+           AND ($3::uuid[] IS NULL OR c.property_id = ANY($3::uuid[]))
+           AND ($4::text IS NULL OR c.status = $4)
+           AND ($5::text IS NULL OR c.priority = $5)
+           AND ($6::text IS NULL OR c.category = $6)
+           AND ($7::text IS NULL OR c.title ILIKE $7 OR c.description ILIKE $7)
+         ORDER BY c.created_at DESC`,
+        [
+          tenant.tenantId,
+          propertyId ?? null,
+          tenant.propertyIds,
+          filters?.status ?? null,
+          filters?.priority ?? null,
+          filters?.category ?? null,
+          search,
+        ],
       );
       return res.rows;
     });
   }
+
 
   async createComplaint(tenant: TenantContext, dto: CreateComplaintDto) {
     this.assertPropertyScope(tenant, dto.propertyId);
@@ -151,6 +178,17 @@ export class OperationsService {
       if (res.rows.length === 0) {
         throw new NotFoundException('Gate pass not found');
       }
+      if (dto.status === 'APPROVED' || dto.status === 'REJECTED') {
+        await this.audit.log(client, {
+          tenantId: tenant.tenantId,
+          propertyId: res.rows[0].property_id,
+          actorId,
+          action: `gate_pass.${dto.status.toLowerCase()}`,
+          resourceType: 'gate_passes',
+          resourceId: gatePassId,
+          newValues: { status: dto.status },
+        });
+      }
       return res.rows[0];
     });
   }
@@ -233,6 +271,7 @@ export class OperationsService {
     });
   }
 
+
   // ---- Utilities ----
   async recordMeterReading(
     tenant: TenantContext,
@@ -278,14 +317,17 @@ export class OperationsService {
   async createEmployee(tenantId: string, dto: CreateEmployeeDto) {
     return this.db.withTenant(tenantId, async (client) => {
       const res = await client.query(
-        `INSERT INTO employees (tenant_id, employee_code, full_name, phone, monthly_salary)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO employees (tenant_id, membership_id, designation_id, employee_code, full_name, phone, joined_on, monthly_salary)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING *`,
         [
           tenantId,
+          dto.membershipId ?? null,
+          dto.designationId ?? null,
           dto.employeeCode,
           dto.fullName,
           dto.phone ?? null,
+          dto.joinedOn ?? null,
           dto.monthlySalary ?? null,
         ],
       );
@@ -324,6 +366,7 @@ export class OperationsService {
     });
   }
 
+
   async listVisitors(tenant: TenantContext, propertyId?: string) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
     return this.db.withTenant(tenant.tenantId, async (client) => {
@@ -342,6 +385,7 @@ export class OperationsService {
     });
   }
 
+
   async listMessMenus(tenant: TenantContext, propertyId?: string) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
     return this.db.withTenant(tenant.tenantId, async (client) => {
@@ -357,15 +401,21 @@ export class OperationsService {
     });
   }
 
+
   async listEmployees(tenantId: string) {
     return this.db.withTenant(tenantId, async (client) => {
       const res = await client.query(
-        `SELECT * FROM employees WHERE tenant_id = $1 ORDER BY employee_code`,
+        `SELECT e.*, d.name AS designation_name
+         FROM employees e
+         LEFT JOIN designations d ON d.id = e.designation_id
+         WHERE e.tenant_id = $1
+         ORDER BY e.employee_code`,
         [tenantId],
       );
       return res.rows;
     });
   }
+
 
   async listAssetCategories(tenantId: string) {
     return this.db.withTenant(tenantId, async (client) => {
@@ -376,6 +426,7 @@ export class OperationsService {
       return res.rows;
     });
   }
+
 
   async createAssetRepair(tenant: TenantContext, dto: CreateAssetRepairDto) {
     this.assertPropertyScope(tenant, dto.propertyId);
@@ -410,6 +461,7 @@ export class OperationsService {
       return res.rows;
     });
   }
+
 
   async createHousekeepingTask(
     tenant: TenantContext,
@@ -447,6 +499,7 @@ export class OperationsService {
       return res.rows;
     });
   }
+
 
   async createLaundryRequest(
     tenant: TenantContext,
@@ -486,6 +539,7 @@ export class OperationsService {
     });
   }
 
+
   async createKitchenItem(tenant: TenantContext, dto: CreateKitchenItemDto) {
     this.assertPropertyScope(tenant, dto.propertyId);
     return this.db.withTenant(tenant.tenantId, async (client) => {
@@ -512,6 +566,7 @@ export class OperationsService {
       return res.rows;
     });
   }
+
 
   async recordStockTxn(tenant: TenantContext, dto: CreateStockTxnDto) {
     this.assertPropertyScope(tenant, dto.propertyId);
@@ -566,6 +621,7 @@ export class OperationsService {
     });
   }
 
+
   async createElectricityRate(
     tenant: TenantContext,
     dto: CreateElectricityRateDto,
@@ -609,6 +665,330 @@ export class OperationsService {
         [tenantId],
       );
       return res.rows;
+    });
+  }
+
+
+  async markVisitorExit(tenantId: string, logId: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE visitor_logs SET exit_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+        [logId, tenantId],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Visitor log not found');
+      return res.rows[0];
+    });
+  }
+
+  async updateHousekeepingStatus(
+    tenantId: string,
+    taskId: string,
+    status: string,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE housekeeping_tasks
+         SET status = $3, completed_at = CASE WHEN $3 = 'DONE' THEN now() ELSE completed_at END
+         WHERE tenant_id = $1 AND id = $2 RETURNING *`,
+        [tenantId, taskId, status],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Task not found');
+      return res.rows[0];
+    });
+  }
+
+  async updateLaundryStatus(
+    tenantId: string,
+    requestId: string,
+    status: string,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE laundry_requests SET status = $3 WHERE tenant_id = $1 AND id = $2 RETURNING *`,
+        [tenantId, requestId, status],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Laundry request not found');
+      return res.rows[0];
+    });
+  }
+
+  async listElectricityRates(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM electricity_rates
+         WHERE tenant_id = $1
+           AND ($2::uuid IS NULL OR property_id = $2)
+           AND ($3::uuid[] IS NULL OR property_id = ANY($3::uuid[]))
+         ORDER BY effective_month DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+
+  async listMeterReadings(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT mr.*, um.meter_number, um.meter_type
+         FROM meter_readings mr
+         JOIN utility_meters um ON um.id = mr.meter_id
+         WHERE mr.tenant_id = $1
+           AND ($2::uuid IS NULL OR mr.property_id = $2)
+           AND ($3::uuid[] IS NULL OR mr.property_id = ANY($3::uuid[]))
+         ORDER BY mr.billing_month DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+
+  async listAttendance(tenantId: string, workDate?: string) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT a.*, e.employee_code, e.full_name
+         FROM attendance a
+         JOIN employees e ON e.id = a.employee_id
+         WHERE a.tenant_id = $1 AND ($2::date IS NULL OR a.work_date = $2)
+         ORDER BY a.work_date DESC, e.employee_code`,
+        [tenantId, workDate ?? null],
+      );
+      return res.rows;
+    });
+  }
+
+
+  async updateLeaveStatus(
+    tenantId: string,
+    leaveId: string,
+    status: string,
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE leave_requests SET status = $3 WHERE tenant_id = $1 AND id = $2 RETURNING *`,
+        [tenantId, leaveId, status],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Leave request not found');
+      return res.rows[0];
+    });
+  }
+
+  async listElectricityBills(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT eb.*, r.room_number
+         FROM electricity_bills eb
+         JOIN rooms r ON r.id = eb.room_id
+         WHERE eb.tenant_id = $1
+           AND ($2::uuid IS NULL OR eb.property_id = $2)
+           AND ($3::uuid[] IS NULL OR eb.property_id = ANY($3::uuid[]))
+         ORDER BY eb.created_at DESC`,
+        [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
+      );
+      return res.rows;
+    });
+  }
+
+  async getComplaintDetails(tenant: TenantContext, complaintId: string) {
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT * FROM complaints WHERE tenant_id = $1 AND id = $2`,
+        [tenant.tenantId, complaintId],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Complaint not found');
+      this.assertPropertyScope(tenant, res.rows[0].property_id);
+
+      const comments = await client.query(
+        `SELECT cc.*, up.full_name AS author_name
+         FROM complaint_comments cc
+         LEFT JOIN user_profiles up ON up.user_id = cc.author_id
+         WHERE cc.tenant_id = $1 AND cc.complaint_id = $2
+         ORDER BY cc.created_at ASC`,
+        [tenant.tenantId, complaintId],
+      );
+      return { ...res.rows[0], comments: comments.rows };
+    });
+  }
+
+  async updateEmployee(
+    tenantId: string,
+    employeeId: string,
+    dto: { fullName?: string; phone?: string; monthlySalary?: number; status?: string },
+  ) {
+    return this.db.withTenant(tenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE employees
+         SET full_name = coalesce($3, full_name),
+             phone = coalesce($4, phone),
+             monthly_salary = coalesce($5, monthly_salary),
+             status = coalesce($6, status)
+         WHERE tenant_id = $1 AND id = $2 RETURNING *`,
+        [
+          tenantId,
+          employeeId,
+          dto.fullName ?? null,
+          dto.phone ?? null,
+          dto.monthlySalary ?? null,
+          dto.status ?? null,
+        ],
+      );
+      if (res.rows.length === 0) throw new NotFoundException('Employee not found');
+      return res.rows[0];
+    });
+  }
+
+  async generateElectricityBill(
+    tenant: TenantContext,
+    actorId: string,
+    dto: GenerateElectricityBillDto,
+  ) {
+    this.assertPropertyScope(tenant, dto.propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const rdRes = await client.query<{
+        units: string;
+        billing_month: string;
+      }>(
+        `SELECT units, billing_month FROM meter_readings WHERE id = $1 AND tenant_id = $2 AND property_id = $3`,
+        [dto.readingId, tenant.tenantId, dto.propertyId],
+      );
+      if (rdRes.rows.length === 0) {
+        throw new NotFoundException('Meter reading not found');
+      }
+      const units = Number(rdRes.rows[0].units);
+      const billingMonth = rdRes.rows[0].billing_month;
+
+      const rateRes = await client.query<{ rate_per_unit: string }>(
+        `SELECT rate_per_unit FROM electricity_rates
+         WHERE tenant_id = $1 AND property_id = $2 AND effective_month <= $3
+         ORDER BY effective_month DESC LIMIT 1`,
+        [tenant.tenantId, dto.propertyId, billingMonth],
+      );
+      if (rateRes.rows.length === 0) {
+        throw new BadRequestException('No electricity rate configured for this property/month');
+      }
+      const rate = Number(rateRes.rows[0].rate_per_unit);
+      const totalAmount = Math.round(units * rate * 100) / 100;
+
+      // Ensure ELECTRICITY fee_type exists
+      let ftRes = await client.query<{ id: string }>(
+        `SELECT id FROM fee_types WHERE tenant_id = $1 AND code = 'ELECTRICITY'`,
+        [tenant.tenantId],
+      );
+      if (ftRes.rows.length === 0) {
+        ftRes = await client.query<{ id: string }>(
+          `INSERT INTO fee_types (tenant_id, code, name) VALUES ($1, 'ELECTRICITY', 'Electricity Charge') RETURNING id`,
+          [tenant.tenantId],
+        );
+      }
+      const feeTypeId = ftRes.rows[0].id;
+
+      const billRes = await client.query<{ id: string }>(
+        `INSERT INTO electricity_bills (tenant_id, property_id, room_id, reading_id, split_mode, units_snapshot, rate_snapshot, total_amount)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING *`,
+        [
+          tenant.tenantId,
+          dto.propertyId,
+          dto.roomId,
+          dto.readingId,
+          dto.splitMode,
+          units,
+          rate,
+          totalAmount.toFixed(2),
+        ],
+      );
+      const billId = billRes.rows[0].id;
+
+      if (dto.splitMode === 'ROOM_INVOICE') {
+        const inv = await client.query<{ id: string }>(
+          `INSERT INTO invoices (tenant_id, property_id, billing_scope, room_id, invoice_no, issue_date, due_date, total_amount, status, created_by)
+           VALUES ($1, $2, 'ROOM', $3, $4, current_date, $5, $6, 'DRAFT', $7) RETURNING id`,
+          [
+            tenant.tenantId,
+            dto.propertyId,
+            dto.roomId,
+            `ELC-${uuidv4().slice(0, 8).toUpperCase()}`,
+            dto.dueDate,
+            totalAmount.toFixed(2),
+            actorId,
+          ],
+        );
+        await client.query(
+          `INSERT INTO invoice_items (tenant_id, invoice_id, fee_type_id, description, quantity, unit_rate, amount)
+           VALUES ($1, $2, $3, 'Room Electricity Bill', $4, $5, $6)`,
+          [tenant.tenantId, inv.rows[0].id, feeTypeId, units, rate, totalAmount.toFixed(2)],
+        );
+        await client.query(`UPDATE invoices SET status = 'ISSUED' WHERE id = $1`, [
+          inv.rows[0].id,
+        ]);
+        await client.query(
+          `INSERT INTO electricity_bill_shares (tenant_id, property_id, bill_id, resident_id, invoice_id, amount)
+           VALUES ($1, $2, $3, NULL, $4, $5)`,
+          [tenant.tenantId, dto.propertyId, billId, inv.rows[0].id, totalAmount.toFixed(2)],
+        );
+      } else {
+        const occRes = await client.query<{ resident_id: string }>(
+          `SELECT ba.resident_id
+           FROM bed_allocations ba
+           JOIN beds b ON b.id = ba.bed_id
+           WHERE ba.tenant_id = $1 AND b.room_id = $2 AND ba.status = 'ACTIVE'`,
+          [tenant.tenantId, dto.roomId],
+        );
+        if (occRes.rows.length === 0) {
+          throw new BadRequestException('No active residents in this room to split bill');
+        }
+        const count = occRes.rows.length;
+        const baseShare = Math.floor((totalAmount / count) * 100) / 100;
+        let remaining = totalAmount;
+
+        for (let i = 0; i < count; i++) {
+          const share =
+            i === count - 1
+              ? Math.round(remaining * 100) / 100
+              : baseShare;
+          remaining -= share;
+
+          const inv = await client.query<{ id: string }>(
+            `INSERT INTO invoices (tenant_id, property_id, billing_scope, resident_id, invoice_no, issue_date, due_date, total_amount, status, created_by)
+             VALUES ($1, $2, 'RESIDENT', $3, $4, current_date, $5, $6, 'DRAFT', $7) RETURNING id`,
+            [
+              tenant.tenantId,
+              dto.propertyId,
+              occRes.rows[i].resident_id,
+              `ELC-${uuidv4().slice(0, 8).toUpperCase()}`,
+              dto.dueDate,
+              share.toFixed(2),
+              actorId,
+            ],
+          );
+          await client.query(
+            `INSERT INTO invoice_items (tenant_id, invoice_id, fee_type_id, description, quantity, unit_rate, amount)
+             VALUES ($1, $2, $3, 'Electricity Share', 1, $4, $4)`,
+            [tenant.tenantId, inv.rows[0].id, feeTypeId, share.toFixed(2)],
+          );
+          await client.query(`UPDATE invoices SET status = 'ISSUED' WHERE id = $1`, [
+            inv.rows[0].id,
+          ]);
+          await client.query(
+            `INSERT INTO electricity_bill_shares (tenant_id, property_id, bill_id, resident_id, invoice_id, amount)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+              tenant.tenantId,
+              dto.propertyId,
+              billId,
+              occRes.rows[i].resident_id,
+              inv.rows[0].id,
+              share.toFixed(2),
+            ],
+          );
+        }
+      }
+
+      return billRes.rows[0];
     });
   }
 }

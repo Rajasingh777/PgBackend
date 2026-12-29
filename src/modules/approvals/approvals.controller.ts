@@ -16,6 +16,7 @@ import {
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
+import { AuditService } from '../../database/audit.service';
 import { DatabaseService } from '../../database/database.service';
 
 class CreateWorkflowDto {
@@ -57,7 +58,10 @@ class DecideApprovalDto {
 @UseGuards(TenantGuard, PermissionsGuard)
 @Controller('approvals')
 export class ApprovalsController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Get('workflows')
   @RequirePermissions('dashboard.view')
@@ -91,11 +95,15 @@ export class ApprovalsController {
 
   @Get('requests')
   @RequirePermissions('dashboard.view')
-  @ApiOperation({ summary: 'List approval requests' })
+  @ApiOperation({ summary: 'List approval requests with workflow & requester details' })
   listRequests(@CurrentTenant() tenant: TenantContext) {
     return this.db.withTenant(tenant.tenantId, async (client) => {
       const res = await client.query(
-        `SELECT * FROM approval_requests WHERE tenant_id = $1`,
+        `SELECT ar.*, aw.min_amount, up.full_name AS requested_by_name
+         FROM approval_requests ar
+         JOIN approval_workflows aw ON aw.id = ar.workflow_id
+         LEFT JOIN user_profiles up ON up.user_id = ar.requested_by
+         WHERE ar.tenant_id = $1`,
         [tenant.tenantId],
       );
       return res.rows;
@@ -145,6 +153,16 @@ export class ApprovalsController {
          WHERE id = $3 AND tenant_id = $4 RETURNING *`,
         [dto.decision, decisionEntry, id, tenant.tenantId],
       );
+      if (res.rows[0]) {
+        await this.audit.log(client, {
+          tenantId: tenant.tenantId,
+          actorId: user.userId,
+          action: `approval.${dto.decision.toLowerCase()}`,
+          resourceType: 'approval_requests',
+          resourceId: id,
+          newValues: { decision: dto.decision },
+        });
+      }
       return res.rows[0] ?? null;
     });
   }

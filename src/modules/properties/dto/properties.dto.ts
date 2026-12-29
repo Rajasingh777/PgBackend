@@ -138,3 +138,34 @@ export class CreateBedDto {
   @IsNotEmpty()
   bedNumber!: string;
 }
+
+export class UpdatePropertyDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() address?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() city?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() state?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() pincode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() contactPhone?: string;
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE', 'ARCHIVED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'INACTIVE', 'ARCHIVED'])
+  status?: string;
+}
+
+export class UpdateRoomDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() category?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) baseRent?: number;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isAc?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() hasAttachedBath?: boolean;
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'MAINTENANCE', 'RETIRED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'MAINTENANCE', 'RETIRED'])
+  status?: string;
+}
+
+export class UpdateBedDto {
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'BLOCKED', 'MAINTENANCE', 'RETIRED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'BLOCKED', 'MAINTENANCE', 'RETIRED'])
+  status?: string;
+}

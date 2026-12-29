@@ -22,7 +22,9 @@ import {
   CurrentUser,
   TenantContext,
 } from '../../common/decorators/current-user.decorator';
+import { RequireModule } from '../../common/decorators/module.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { ModuleEntitlementGuard } from '../../common/guards/module-entitlement.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
@@ -40,6 +42,7 @@ import {
   CreateMeterReadingDto,
   CreateStockTxnDto,
   CreateUtilityMeterDto,
+  GenerateElectricityBillDto,
   LogVisitorDto,
   MarkAttendanceDto,
   UpdateComplaintStatusDto,
@@ -54,7 +57,7 @@ import { OperationsService } from './operations.service';
   description: 'Organization (Tenant) UUID — enforced via PostgreSQL RLS',
   required: true,
 })
-@UseGuards(TenantGuard, PermissionsGuard)
+@UseGuards(TenantGuard, ModuleEntitlementGuard, PermissionsGuard)
 @Controller('operations')
 export class OperationsController {
   constructor(private readonly operationsService: OperationsService) {}
@@ -62,12 +65,35 @@ export class OperationsController {
   @Get('complaints')
   @RequirePermissions('complaint.view')
   @ApiQuery({ name: 'propertyId', required: false })
-  @ApiOperation({ summary: 'List complaints' })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'priority', required: false })
+  @ApiQuery({ name: 'category', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiOperation({ summary: 'List complaints with status, priority, category, and search filters' })
   listComplaints(
     @CurrentTenant() tenant: TenantContext,
     @Query('propertyId') propertyId?: string,
+    @Query('status') status?: string,
+    @Query('priority') priority?: string,
+    @Query('category') category?: string,
+    @Query('search') search?: string,
   ) {
-    return this.operationsService.listComplaints(tenant, propertyId);
+    return this.operationsService.listComplaints(tenant, propertyId, {
+      status,
+      priority,
+      category,
+      search,
+    });
+  }
+
+  @Get('complaints/:id')
+  @RequirePermissions('complaint.view')
+  @ApiOperation({ summary: 'View complaint details and comment/status history' })
+  getComplaintDetails(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.operationsService.getComplaintDetails(tenant, id);
   }
 
   @Post('complaints')
@@ -101,6 +127,17 @@ export class OperationsController {
     );
   }
 
+  @Get('gate-passes')
+  @RequirePermissions('resident.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List gate passes' })
+  listGatePasses(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.operationsService.listGatePasses(tenant, propertyId);
+  }
+
   @Post('gate-passes')
   @RequirePermissions('resident.view')
   @ApiOperation({ summary: 'Request a resident gate pass' })
@@ -128,6 +165,17 @@ export class OperationsController {
     );
   }
 
+  @Get('visitors')
+  @RequirePermissions('resident.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List visitor logs' })
+  listVisitors(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.operationsService.listVisitors(tenant, propertyId);
+  }
+
   @Post('visitors/log')
   @RequirePermissions('resident.view')
   @ApiOperation({ summary: 'Log a visitor entry for a resident' })
@@ -137,6 +185,16 @@ export class OperationsController {
     @Body() dto: LogVisitorDto,
   ) {
     return this.operationsService.logVisitor(tenant, user.userId, dto);
+  }
+
+  @Patch('visitors/:id/exit')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Mark visitor exit time' })
+  markVisitorExit(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.operationsService.markVisitorExit(tenant.tenantId, id);
   }
 
   @Post('assets')
@@ -158,108 +216,6 @@ export class OperationsController {
     @Query('propertyId') propertyId?: string,
   ) {
     return this.operationsService.listAssets(tenant, propertyId);
-  }
-
-  @Post('utilities/meter-readings')
-  @RequirePermissions('fee.create')
-  @ApiOperation({
-    summary: 'Record monthly utility meter reading',
-    description:
-      'Required permission: `fee.create`. `meter_readings` is protected by `no_delete` trigger and automatically computes `units = current_reading - previous_reading`.',
-  })
-  recordMeterReading(
-    @CurrentTenant() tenant: TenantContext,
-    @CurrentUser() user: AuthUser,
-    @Body() dto: CreateMeterReadingDto,
-  ) {
-    return this.operationsService.recordMeterReading(tenant, user.userId, dto);
-  }
-
-  @Post('mess/menus')
-  @RequirePermissions('property.update')
-  @ApiOperation({ summary: 'Create or update daily mess menu' })
-  upsertMessMenu(
-    @CurrentTenant() tenant: TenantContext,
-    @Body() dto: CreateMessMenuDto,
-  ) {
-    return this.operationsService.upsertMessMenu(tenant, dto);
-  }
-
-  @Post('staff/employees')
-  @RequirePermissions('tenant.members.view')
-  @ApiOperation({ summary: 'Onboard a staff employee' })
-  createEmployee(
-    @CurrentTenant() tenant: TenantContext,
-    @Body() dto: CreateEmployeeDto,
-  ) {
-    return this.operationsService.createEmployee(tenant.tenantId, dto);
-  }
-
-  @Post('staff/attendance')
-  @RequirePermissions('tenant.members.view')
-  @ApiOperation({ summary: 'Mark daily staff attendance' })
-  markAttendance(
-    @CurrentTenant() tenant: TenantContext,
-    @Body() dto: MarkAttendanceDto,
-  ) {
-    return this.operationsService.markAttendance(tenant.tenantId, dto);
-  }
-
-  @Get('gate-passes')
-  @RequirePermissions('resident.view')
-  @ApiQuery({ name: 'propertyId', required: false })
-  @ApiOperation({ summary: 'List gate passes' })
-  listGatePasses(
-    @CurrentTenant() tenant: TenantContext,
-    @Query('propertyId') propertyId?: string,
-  ) {
-    return this.operationsService.listGatePasses(tenant, propertyId);
-  }
-
-  @Get('visitors')
-  @RequirePermissions('resident.view')
-  @ApiQuery({ name: 'propertyId', required: false })
-  @ApiOperation({ summary: 'List visitor logs' })
-  listVisitors(
-    @CurrentTenant() tenant: TenantContext,
-    @Query('propertyId') propertyId?: string,
-  ) {
-    return this.operationsService.listVisitors(tenant, propertyId);
-  }
-
-  @Get('mess/menus')
-  @RequirePermissions('property.view')
-  @ApiQuery({ name: 'propertyId', required: false })
-  @ApiOperation({ summary: 'List mess menus' })
-  listMessMenus(
-    @CurrentTenant() tenant: TenantContext,
-    @Query('propertyId') propertyId?: string,
-  ) {
-    return this.operationsService.listMessMenus(tenant, propertyId);
-  }
-
-  @Get('staff/employees')
-  @RequirePermissions('tenant.members.view')
-  @ApiOperation({ summary: 'List staff employees (for dropdowns & tables)' })
-  listEmployees(@CurrentTenant() tenant: TenantContext) {
-    return this.operationsService.listEmployees(tenant.tenantId);
-  }
-
-  @Get('staff/leaves')
-  @RequirePermissions('tenant.members.view')
-  @ApiOperation({ summary: 'List staff leave requests' })
-  listLeaveRequests(@CurrentTenant() tenant: TenantContext) {
-    return this.operationsService.listLeaveRequests(tenant.tenantId);
-  }
-
-  @Post('staff/leaves')
-  @RequirePermissions('tenant.members.view')
-  @ApiOperation({ summary: 'Create a staff leave request' })
-  createLeaveRequest(
-    @CurrentTenant() tenant: TenantContext,
-    @Body() dto: CreateLeaveRequestDto,
-  ) {
-    return this.operationsService.createLeaveRequest(tenant.tenantId, dto);
   }
 
   @Get('assets/categories')
@@ -290,6 +246,29 @@ export class OperationsController {
     return this.operationsService.createAssetRepair(tenant, dto);
   }
 
+  @Get('mess/menus')
+  @RequireModule('mess')
+  @RequirePermissions('property.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List mess menus' })
+  listMessMenus(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.operationsService.listMessMenus(tenant, propertyId);
+  }
+
+  @Post('mess/menus')
+  @RequireModule('mess')
+  @RequirePermissions('property.update')
+  @ApiOperation({ summary: 'Create or update daily mess menu' })
+  upsertMessMenu(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateMessMenuDto,
+  ) {
+    return this.operationsService.upsertMessMenu(tenant, dto);
+  }
+
   @Get('housekeeping')
   @RequirePermissions('property.view')
   @ApiQuery({ name: 'propertyId', required: false })
@@ -311,7 +290,23 @@ export class OperationsController {
     return this.operationsService.createHousekeepingTask(tenant, dto);
   }
 
+  @Patch('housekeeping/:id/status')
+  @RequirePermissions('property.update')
+  @ApiOperation({ summary: 'Update housekeeping task status (PENDING/IN_PROGRESS/DONE/SKIPPED)' })
+  updateHousekeepingStatus(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('status') status: string,
+  ) {
+    return this.operationsService.updateHousekeepingStatus(
+      tenant.tenantId,
+      id,
+      status,
+    );
+  }
+
   @Get('laundry')
+  @RequireModule('laundry')
   @RequirePermissions('resident.view')
   @ApiQuery({ name: 'propertyId', required: false })
   @ApiOperation({ summary: 'List laundry requests' })
@@ -323,6 +318,7 @@ export class OperationsController {
   }
 
   @Post('laundry')
+  @RequireModule('laundry')
   @RequirePermissions('resident.update')
   @ApiOperation({ summary: 'Create a laundry request' })
   createLaundry(
@@ -330,6 +326,22 @@ export class OperationsController {
     @Body() dto: CreateLaundryRequestDto,
   ) {
     return this.operationsService.createLaundryRequest(tenant, dto);
+  }
+
+  @Patch('laundry/:id/status')
+  @RequireModule('laundry')
+  @RequirePermissions('resident.update')
+  @ApiOperation({ summary: 'Update laundry request status' })
+  updateLaundryStatus(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('status') status: string,
+  ) {
+    return this.operationsService.updateLaundryStatus(
+      tenant.tenantId,
+      id,
+      status,
+    );
   }
 
   @Get('kitchen/items')
@@ -368,6 +380,7 @@ export class OperationsController {
   }
 
   @Get('utilities/meters')
+  @RequireModule('utilities')
   @RequirePermissions('fee.view')
   @ApiQuery({ name: 'propertyId', required: false })
   @ApiOperation({ summary: 'List utility meters (for dropdowns & readings)' })
@@ -379,6 +392,7 @@ export class OperationsController {
   }
 
   @Post('utilities/meters')
+  @RequireModule('utilities')
   @RequirePermissions('property.update')
   @ApiOperation({ summary: 'Register an electricity or water meter' })
   createUtilityMeter(
@@ -388,7 +402,20 @@ export class OperationsController {
     return this.operationsService.createUtilityMeter(tenant, dto);
   }
 
+  @Get('utilities/rates')
+  @RequireModule('utilities')
+  @RequirePermissions('fee.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List electricity rates' })
+  listElectricityRates(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.operationsService.listElectricityRates(tenant, propertyId);
+  }
+
   @Post('utilities/rates')
+  @RequireModule('utilities')
   @RequirePermissions('fee.create')
   @ApiOperation({
     summary: 'Set monthly electricity rate per unit',
@@ -400,5 +427,142 @@ export class OperationsController {
     @Body() dto: CreateElectricityRateDto,
   ) {
     return this.operationsService.createElectricityRate(tenant, dto);
+  }
+
+  @Get('utilities/meter-readings')
+  @RequireModule('utilities')
+  @RequirePermissions('fee.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List utility meter readings' })
+  listMeterReadings(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.operationsService.listMeterReadings(tenant, propertyId);
+  }
+
+  @Post('utilities/meter-readings')
+  @RequireModule('utilities')
+  @RequirePermissions('fee.create')
+  @ApiOperation({
+    summary: 'Record monthly utility meter reading',
+    description:
+      'Required permission: `fee.create`. `meter_readings` is protected by `no_delete` trigger and automatically computes `units = current_reading - previous_reading`.',
+  })
+  recordMeterReading(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateMeterReadingDto,
+  ) {
+    return this.operationsService.recordMeterReading(tenant, user.userId, dto);
+  }
+
+  @Get('utilities/electricity-bills')
+  @RequireModule('utilities')
+  @RequirePermissions('fee.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  @ApiOperation({ summary: 'List generated electricity bills' })
+  listElectricityBills(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.operationsService.listElectricityBills(tenant, propertyId);
+  }
+
+  @Post('utilities/electricity-bills')
+  @RequireModule('utilities')
+  @RequirePermissions('fee.create')
+  @ApiOperation({
+    summary: 'Generate electricity bill (ROOM_INVOICE or RESIDENT_SHARES) from meter reading',
+    description:
+      'SRS Module 14: Snapshots units & rate, creates `electricity_bills`, auto-issues ROOM or RESIDENT invoices, and links `electricity_bill_shares`.',
+  })
+  generateElectricityBill(
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthUser,
+    @Body() dto: GenerateElectricityBillDto,
+  ) {
+    return this.operationsService.generateElectricityBill(
+      tenant,
+      user.userId,
+      dto,
+    );
+  }
+
+  @Get('staff/employees')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'List staff employees (for dropdowns & tables)' })
+  listEmployees(@CurrentTenant() tenant: TenantContext) {
+    return this.operationsService.listEmployees(tenant.tenantId);
+  }
+
+  @Post('staff/employees')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'Onboard a staff employee' })
+  createEmployee(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateEmployeeDto,
+  ) {
+    return this.operationsService.createEmployee(tenant.tenantId, dto);
+  }
+
+  @Patch('staff/employees/:id')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'Update employee details or status (ACTIVE/ON_LEAVE/EXITED)' })
+  updateEmployee(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: { fullName?: string; phone?: string; monthlySalary?: number; status?: string },
+  ) {
+    return this.operationsService.updateEmployee(tenant.tenantId, id, dto);
+  }
+
+  @Get('staff/attendance')
+  @RequirePermissions('tenant.members.view')
+  @ApiQuery({ name: 'workDate', required: false })
+  @ApiOperation({ summary: 'List staff attendance records' })
+  listAttendance(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('workDate') workDate?: string,
+  ) {
+    return this.operationsService.listAttendance(tenant.tenantId, workDate);
+  }
+
+  @Post('staff/attendance')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'Mark daily staff attendance' })
+  markAttendance(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: MarkAttendanceDto,
+  ) {
+    return this.operationsService.markAttendance(tenant.tenantId, dto);
+  }
+
+  @Get('staff/leaves')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'List staff leave requests' })
+  listLeaveRequests(@CurrentTenant() tenant: TenantContext) {
+    return this.operationsService.listLeaveRequests(tenant.tenantId);
+  }
+
+  @Post('staff/leaves')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'Create a staff leave request' })
+  createLeaveRequest(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateLeaveRequestDto,
+  ) {
+    return this.operationsService.createLeaveRequest(tenant.tenantId, dto);
+  }
+
+  @Patch('staff/leaves/:id/status')
+  @RequirePermissions('tenant.members.view')
+  @ApiOperation({ summary: 'Approve, reject, or cancel a staff leave request' })
+  updateLeaveStatus(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('status') status: string,
+  ) {
+    return this.operationsService.updateLeaveStatus(tenant.tenantId, id, status);
   }
 }

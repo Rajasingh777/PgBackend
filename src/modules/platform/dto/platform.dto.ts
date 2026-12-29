@@ -337,3 +337,50 @@ export class AssignPlatformUserRoleDto {
   @IsUUID()
   roleId!: string;
 }
+
+export class UpdateTenantModulesDto {
+  @ApiProperty({
+    example: {
+      dashboard: true,
+      properties: true,
+      residents: true,
+      finance: true,
+      expenses: true,
+      complaints: true,
+      gatePass: true,
+      visitors: true,
+      assets: true,
+      utilities: true,
+      mess: false,
+      laundry: false,
+      housekeeping: true,
+      staff: true,
+      approvals: true,
+      reports: true,
+    },
+  })
+  @IsObject()
+  modules!: Record<string, boolean>;
+
+  @ApiProperty({ example: 'Configured allowed modules for organization' })
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+export class ResetUserPasswordDto {
+  @ApiProperty({ minLength: 8, example: 'NewPass@123' })
+  @IsString()
+  @MinLength(8)
+  newPassword!: string;
+
+  @ApiProperty({ minLength: 8, example: 'NewPass@123' })
+  @IsString()
+  @MinLength(8)
+  confirmNewPassword!: string;
+
+  @ApiPropertyOptional({ example: 'Password reset by Root Admin' })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}

@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -28,6 +29,24 @@ export class AddTenantMemberDto {
   @IsString()
   @MinLength(8)
   password!: string;
+}
+
+export class UpdateMemberStatusDto {
+  @ApiProperty({ enum: ['ACTIVE', 'REVOKED'] })
+  @IsIn(['ACTIVE', 'REVOKED'])
+  status!: 'ACTIVE' | 'REVOKED';
+}
+
+export class ResetMemberPasswordDto {
+  @ApiProperty({ minLength: 8, example: 'NewPass@123' })
+  @IsString()
+  @MinLength(8)
+  newPassword!: string;
+
+  @ApiProperty({ minLength: 8, example: 'NewPass@123' })
+  @IsString()
+  @MinLength(8)
+  confirmNewPassword!: string;
 }
 
 export class UpdateTenantProfileDto {

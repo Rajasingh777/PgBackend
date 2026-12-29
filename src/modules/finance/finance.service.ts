@@ -3,8 +3,12 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHmac, timingSafeEqual } from 'crypto';
 import { TenantContext } from '../../common/decorators/current-user.decorator';
+import { AuditService } from '../../database/audit.service';
 import { DatabaseService } from '../../database/database.service';
 import {
   CreateCreditNoteDto,
@@ -18,7 +22,11 @@ import {
 
 @Injectable()
 export class FinanceService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+    private readonly configService: ConfigService,
+  ) {}
 
   private assertPropertyScope(tenant: TenantContext, propertyId: string) {
     if (
@@ -85,17 +93,52 @@ export class FinanceService {
     });
   }
 
-  async listInvoices(tenant: TenantContext, propertyId?: string) {
+  async listInvoices(
+    tenant: TenantContext,
+    propertyId?: string,
+    filters?: { billingScope?: string; status?: string; search?: string },
+  ) {
     if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    const search = filters?.search ? `%${filters.search}%` : null;
     return this.db.withTenant(tenant.tenantId, async (client) => {
       const res = await client.query(
-        `SELECT i.*, coalesce(ib.outstanding, 0) AS outstanding
+        `SELECT i.*, coalesce(ib.outstanding, 0) AS outstanding,
+                r.full_name AS resident_name, rm.room_number
          FROM invoices i
          LEFT JOIN invoice_balances ib ON ib.invoice_id = i.id
+         LEFT JOIN residents r ON r.id = i.resident_id
+         LEFT JOIN rooms rm ON rm.id = i.room_id
          WHERE i.tenant_id = $1
            AND ($2::uuid IS NULL OR i.property_id = $2)
            AND ($3::uuid[] IS NULL OR i.property_id = ANY($3::uuid[]))
+           AND ($4::text IS NULL OR i.billing_scope = $4)
+           AND ($5::text IS NULL OR i.status = $5)
+           AND ($6::text IS NULL OR i.invoice_no ILIKE $6 OR r.full_name ILIKE $6)
          ORDER BY i.created_at DESC`,
+        [
+          tenant.tenantId,
+          propertyId ?? null,
+          tenant.propertyIds,
+          filters?.billingScope ?? null,
+          filters?.status ?? null,
+          search,
+        ],
+      );
+      return res.rows;
+    });
+  }
+
+  async listPayments(tenant: TenantContext, propertyId?: string) {
+    if (propertyId) this.assertPropertyScope(tenant, propertyId);
+    return this.db.withTenant(tenant.tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT p.*, r.full_name AS resident_name, r.phone AS resident_phone
+         FROM payments p
+         JOIN residents r ON r.id = p.resident_id
+         WHERE p.tenant_id = $1
+           AND ($2::uuid IS NULL OR p.property_id = $2)
+           AND ($3::uuid[] IS NULL OR p.property_id = ANY($3::uuid[]))
+         ORDER BY p.created_at DESC`,
         [tenant.tenantId, propertyId ?? null, tenant.propertyIds],
       );
       return res.rows;
@@ -185,6 +228,16 @@ export class FinanceService {
         );
       }
 
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        propertyId: dto.propertyId,
+        actorId,
+        action: 'finance.invoice.issue',
+        resourceType: 'invoices',
+        resourceId: invoiceId,
+        newValues: { invoiceNo: dto.invoiceNo, billingScope: dto.billingScope, totalAmount: total },
+      });
+
       return issued.rows[0];
     });
   }
@@ -238,6 +291,16 @@ export class FinanceService {
         [tenant.tenantId, dto.propertyId, dto.amount.toFixed(2), payment.id],
       );
 
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        propertyId: dto.propertyId,
+        actorId,
+        action: 'finance.payment.record',
+        resourceType: 'payments',
+        resourceId: payment.id,
+        newValues: { residentId: dto.residentId, amount: dto.amount, method: dto.method, invoiceId: dto.invoiceId ?? null },
+      });
+
       return payment;
     });
   }
@@ -261,6 +324,14 @@ export class FinanceService {
           actorId,
         ],
       );
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        actorId,
+        action: 'finance.refund.create',
+        resourceType: 'refunds',
+        resourceId: res.rows[0].id,
+        newValues: { paymentId: dto.paymentId, amount: dto.amount, reason: dto.reason },
+      });
       return res.rows[0];
     });
   }
@@ -284,7 +355,68 @@ export class FinanceService {
           actorId,
         ],
       );
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        actorId,
+        action: 'finance.credit_note.create',
+        resourceType: 'credit_notes',
+        resourceId: res.rows[0].id,
+        newValues: { invoiceId: dto.invoiceId, amount: dto.amount, reason: dto.reason },
+      });
       return res.rows[0];
+    });
+  }
+
+  async handlePaymentWebhook(
+    gateway: string,
+    eventId: string,
+    signature: string | undefined,
+    payload: Record<string, unknown>,
+  ) {
+    const secret = this.configService.get<string>('PAYMENT_WEBHOOK_SECRET');
+    let signatureVerified = false;
+    if (secret) {
+      if (!signature) {
+        throw new UnauthorizedException('Missing webhook signature');
+      }
+      const expected = createHmac('sha256', secret)
+        .update(JSON.stringify(payload))
+        .digest('hex');
+      const sigBuf = Buffer.from(signature);
+      const expBuf = Buffer.from(expected);
+      if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+        throw new UnauthorizedException('Invalid webhook signature');
+      }
+      signatureVerified = true;
+    }
+
+    return this.db.withPlatform(async (client) => {
+      const dup = await client.query(
+        `SELECT id, processed_at FROM webhook_events WHERE gateway = $1 AND event_id = $2`,
+        [gateway, eventId],
+      );
+      if (dup.rows.length > 0) {
+        return { duplicate: true, eventId, processedAt: dup.rows[0].processed_at };
+      }
+
+      const evt = await client.query<{ id: string }>(
+        `INSERT INTO webhook_events (gateway, event_id, payload, signature_verified, processed_at)
+         VALUES ($1, $2, $3::jsonb, $4, now())
+         RETURNING id`,
+        [gateway, eventId, JSON.stringify(payload), signatureVerified],
+      );
+
+      const gatewayPaymentId = payload.gatewayPaymentId as string | undefined;
+      if (gatewayPaymentId) {
+        await client.query(
+          `UPDATE payments
+           SET status = 'SUCCESS', paid_at = coalesce(paid_at, now())
+           WHERE gateway = $1 AND gateway_payment_id = $2 AND status = 'PENDING'`,
+          [gateway, gatewayPaymentId],
+        );
+      }
+
+      return { received: true, webhookEventId: evt.rows[0].id, eventId };
     });
   }
 
@@ -330,6 +462,14 @@ export class FinanceService {
           actorId,
         ],
       );
+      await this.audit.log(client, {
+        tenantId: tenant.tenantId,
+        actorId,
+        action: `finance.deposit.${dto.txnType.toLowerCase()}`,
+        resourceType: 'deposit_transactions',
+        resourceId: txn.rows[0].id,
+        newValues: { residentId: dto.residentId, txnType: dto.txnType, amount: dto.amount },
+      });
       return txn.rows[0];
     });
   }
