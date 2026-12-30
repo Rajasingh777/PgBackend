@@ -37,7 +37,10 @@ export function configureApp(app: INestApplication): ConfigService {
     }),
   );
 
-  const isProd = configService.get<string>('NODE_ENV') === 'production';
+  const isVercelProd = process.env.VERCEL_ENV === 'production';
+  const isProd =
+    configService.get<string>('NODE_ENV') === 'production' &&
+    (!process.env.VERCEL || isVercelProd);
   if (!isProd && configService.get<string>('SWAGGER_ENABLED', 'true') === 'true') {
     const swaggerConfig = new DocumentBuilder()
       .setTitle('StaySphere API')
