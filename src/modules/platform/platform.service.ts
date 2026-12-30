@@ -486,8 +486,9 @@ export class PlatformService {
          LEFT JOIN user_profiles up ON up.user_id = pu.user_id
          LEFT JOIN platform_user_roles pur ON pur.platform_user_id = pu.id
          LEFT JOIN platform_roles pr ON pr.id = pur.role_id
+         WHERE pu.is_root = false
          GROUP BY pu.id, u.email, up.full_name
-         ORDER BY pu.is_root DESC, pu.created_at ASC`,
+         ORDER BY pu.created_at ASC`,
       );
       return res.rows;
     });
@@ -571,8 +572,10 @@ export class PlatformService {
       if (target.rows.length === 0) {
         throw new NotFoundException('Platform user not found');
       }
-      if (target.rows[0].is_root && dto.status === 'DISABLED') {
-        throw new ForbiddenException('Root Platform Owner cannot be disabled');
+      if (target.rows[0].is_root) {
+        throw new ForbiddenException(
+          'Root Platform Owner cannot be modified via this API',
+        );
       }
 
       const res = await client.query(
@@ -872,6 +875,19 @@ export class PlatformService {
     if (newPassword !== confirmNewPassword) {
       throw new BadRequestException('New password and confirm password do not match');
     }
+
+    await this.db.withPlatform(async (client) => {
+      const rootCheck = await client.query<{ is_root: boolean }>(
+        `SELECT is_root FROM platform_users WHERE user_id = $1`,
+        [targetUserId],
+      );
+      if (rootCheck.rows[0]?.is_root) {
+        throw new ForbiddenException(
+          'Root Platform Owner password cannot be reset via this API',
+        );
+      }
+    });
+
     const passwordHash = await argon2.hash(newPassword, {
       type: argon2.argon2id,
     });
@@ -914,50 +930,56 @@ export class PlatformService {
   ) {
     const moduleChecks: Array<{
       module: string;
-      prefix: string;
+      prefixes: string[];
       probeSql: string;
     }> = [
-      { module: 'auth', prefix: '/api/v1/auth', probeSql: 'SELECT 1 FROM users LIMIT 1' },
-      { module: 'platform', prefix: '/api/v1/platform', probeSql: 'SELECT 1 FROM platform_users LIMIT 1' },
-      { module: 'tenants', prefix: '/api/v1/tenant', probeSql: 'SELECT 1 FROM tenants LIMIT 1' },
-      { module: 'roles', prefix: '/api/v1/roles', probeSql: 'SELECT 1 FROM roles LIMIT 1' },
-      { module: 'properties', prefix: '/api/v1/properties', probeSql: 'SELECT 1 FROM properties LIMIT 1' },
-      { module: 'residents', prefix: '/api/v1/residents', probeSql: 'SELECT 1 FROM residents LIMIT 1' },
-      { module: 'finance', prefix: '/api/v1/finance', probeSql: 'SELECT 1 FROM invoices LIMIT 1' },
-      { module: 'expenses', prefix: '/api/v1/expenses', probeSql: 'SELECT 1 FROM expenses LIMIT 1' },
-      { module: 'operations', prefix: '/api/v1/operations', probeSql: 'SELECT 1 FROM complaints LIMIT 1' },
-      { module: 'approvals', prefix: '/api/v1/approvals', probeSql: 'SELECT 1 FROM approval_workflows LIMIT 1' },
-      { module: 'notifications', prefix: '/api/v1/notifications', probeSql: 'SELECT 1 FROM notifications LIMIT 1' },
-      { module: 'reports', prefix: '/api/v1/reports', probeSql: 'SELECT 1 FROM announcements LIMIT 1' },
-      { module: 'files', prefix: '/api/v1/files', probeSql: 'SELECT 1 FROM attachments LIMIT 1' },
-      { module: 'metadata', prefix: '/api/v1/metadata', probeSql: 'SELECT 1' },
+      { module: 'auth', prefixes: ['/api/v1/auth'], probeSql: 'SELECT 1 FROM users LIMIT 1' },
+      { module: 'platform', prefixes: ['/api/v1/platform'], probeSql: 'SELECT 1 FROM platform_users LIMIT 1' },
+      { module: 'tenants', prefixes: ['/api/v1/tenant'], probeSql: 'SELECT 1 FROM tenants LIMIT 1' },
+      { module: 'roles', prefixes: ['/api/v1/roles', '/api/v1/permissions', '/api/v1/designations'], probeSql: 'SELECT 1 FROM roles LIMIT 1' },
+      { module: 'properties', prefixes: ['/api/v1/properties'], probeSql: 'SELECT 1 FROM properties LIMIT 1' },
+      { module: 'residents', prefixes: ['/api/v1/residents', '/api/v1/bookings', '/api/v1/allocations'], probeSql: 'SELECT 1 FROM residents LIMIT 1' },
+      { module: 'finance', prefixes: ['/api/v1/finance'], probeSql: 'SELECT 1 FROM invoices LIMIT 1' },
+      { module: 'expenses', prefixes: ['/api/v1/expenses'], probeSql: 'SELECT 1 FROM expenses LIMIT 1' },
+      { module: 'operations', prefixes: ['/api/v1/operations'], probeSql: 'SELECT 1 FROM complaints LIMIT 1' },
+      { module: 'approvals', prefixes: ['/api/v1/approvals'], probeSql: 'SELECT 1 FROM approval_workflows LIMIT 1' },
+      { module: 'notifications', prefixes: ['/api/v1/notifications'], probeSql: 'SELECT 1 FROM notifications LIMIT 1' },
+      { module: 'reports', prefixes: ['/api/v1/reports'], probeSql: 'SELECT 1 FROM announcements LIMIT 1' },
+      { module: 'files', prefixes: ['/api/v1/files'], probeSql: 'SELECT 1 FROM attachments LIMIT 1' },
+      { module: 'metadata', prefixes: ['/api/v1/metadata'], probeSql: 'SELECT 1' },
     ];
 
-    const results = await Promise.all(
-      moduleChecks.map(async (chk) => {
+    const results = await this.db.withPlatform(async (client) => {
+      const out: Array<{
+        module: string;
+        status: 'up' | 'down';
+        latencyMs: number;
+        endpointsCount: number;
+        endpoints: Array<{ method: string; path: string; status: 'up' | 'down' }>;
+      }> = [];
+      for (const chk of moduleChecks) {
         const start = Date.now();
         let status: 'up' | 'down' = 'up';
         try {
-          await this.db.withPlatform(async (client) => {
-            await client.query(chk.probeSql);
-          });
+          await client.query(chk.probeSql);
         } catch {
           status = 'down';
         }
         const latencyMs = Date.now() - start;
         const matchedRoutes = routes
-          .filter((r) => r.path.startsWith(chk.prefix))
+          .filter((r) => chk.prefixes.some((p) => r.path.startsWith(p)))
           .map((r) => ({ method: r.method, path: r.path, status }));
 
-        return {
+        out.push({
           module: chk.module,
           status,
           latencyMs,
           endpointsCount: matchedRoutes.length,
           endpoints: matchedRoutes,
-        };
-      }),
-    );
+        });
+      }
+      return out;
+    });
 
     const downModules = results.filter((r) => r.status === 'down').map((r) => r.module);
     return {

@@ -2,6 +2,9 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient } from 'pg';
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly pool: Pool;
@@ -35,10 +38,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
    * for login, registration, and session token rotation.
    */
   async withAuth<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-    return this.runInTransaction(async (client) => {
-      await client.query('SET LOCAL ROLE staysphere_auth');
-      return fn(client);
-    });
+    return this.runInTransaction(
+      'BEGIN; SET LOCAL ROLE staysphere_auth;',
+      fn,
+    );
   }
 
   /**
@@ -49,13 +52,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     tenantId: string,
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
-    return this.runInTransaction(async (client) => {
-      await client.query('SET LOCAL ROLE staysphere_app');
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
-        tenantId,
-      ]);
-      return fn(client);
-    });
+    if (!UUID_RE.test(tenantId)) {
+      throw new Error('Invalid tenant UUID');
+    }
+    return this.runInTransaction(
+      `BEGIN; SET LOCAL ROLE staysphere_app; SET LOCAL app.tenant_id = '${tenantId}';`,
+      fn,
+    );
   }
 
   /**
@@ -63,18 +66,19 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
    * (BYPASSRLS) for Root Platform Owner global operations.
    */
   async withPlatform<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-    return this.runInTransaction(async (client) => {
-      await client.query('SET LOCAL ROLE staysphere_platform');
-      return fn(client);
-    });
+    return this.runInTransaction(
+      'BEGIN; SET LOCAL ROLE staysphere_platform;',
+      fn,
+    );
   }
 
   private async runInTransaction<T>(
+    beginSql: string,
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     const client = await this.pool.connect();
     try {
-      await client.query('BEGIN');
+      await client.query(beginSql);
       const result = await fn(client);
       await client.query('COMMIT');
       return result;
