@@ -16,7 +16,9 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "db:migrate": "bash scripts/db-setup.sh",
-    "db:test": "bash scripts/db-test.sh"
+    "db:test": "bash scripts/db-test.sh",
+    "db:start": "$HOME/Applications/Postgres.app/Contents/Versions/16/bin/pg_ctl -D $HOME/pgdata_staysphere -l $HOME/pgdata_staysphere/postgres.log start",
+    "db:stop": "$HOME/Applications/Postgres.app/Contents/Versions/16/bin/pg_ctl -D $HOME/pgdata_staysphere stop"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",
