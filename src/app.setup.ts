@@ -22,26 +22,26 @@ const SWAGGER_SRS_DESCRIPTION = `
 export function configureApp(app: INestApplication): ConfigService {
   const configService = app.get(ConfigService);
 
+  // Security headers & hide framework signature
+  const httpAdapter = app.getHttpAdapter();
+  const instance = httpAdapter.getInstance?.();
+  if (instance?.disable) {
+    instance.disable('x-powered-by');
+  }
+  app.use((_req: any, res: any, next: () => void) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-XSS-Protection', '0');
+    next();
+  });
+
   const corsOrigins = configService.get<string>('CORS_ORIGINS');
   app.enableCors({
     origin: corsOrigins ? corsOrigins.split(',').map((o) => o.trim()) : true,
     credentials: true,
   });
   app.setGlobalPrefix('api/v1');
-
-  app.getHttpAdapter().get('/', (_req: any, res: any) => {
-    res.status(200).json({
-      success: true,
-      statusCode: 200,
-      message: 'StaySphere API is running',
-      data: {
-        service: 'staysphere-api',
-        apiBase: '/api/v1',
-        health: '/api/v1/metadata/options',
-      },
-      errors: null,
-    });
-  });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -50,6 +50,17 @@ export function configureApp(app: INestApplication): ConfigService {
       transform: true,
     }),
   );
+
+  // Minimal public root response (no internal paths or version details exposed)
+  httpAdapter.get('/', (_req: any, res: any) => {
+    res.status(200).json({
+      success: true,
+      statusCode: 200,
+      message: 'StaySphere API is running',
+      data: { status: 'ok' },
+      errors: null,
+    });
+  });
 
   const isVercelProd = process.env.VERCEL_ENV === 'production';
   const isProd =

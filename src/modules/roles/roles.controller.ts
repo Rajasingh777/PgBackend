@@ -23,7 +23,7 @@ import {
   TenantContext,
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
-import { Public } from '../../common/decorators/public.decorator';
+import { RootOnly } from '../../common/decorators/root-only.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import {
@@ -38,12 +38,13 @@ import { RolesService } from './roles.service';
 export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
 
-  @Public()
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
   @Post('permissions/seed')
   @ApiOperation({
-    summary: 'Seed default StaySphere RBAC permissions',
+    summary: 'Seed default StaySphere RBAC permissions (Root Owner Only)',
     description:
-      'SRS 3.1 Rules: Idempotently seeds `module.resource.action` permission keys (dashboard, tenant, property, room, resident, fee, complaint, asset, expense, role).',
+      'SRS 3.1 Rules: Idempotently seeds `module.resource.action` permission keys.',
   })
   seedPermissions() {
     return this.rolesService.seedPermissions();

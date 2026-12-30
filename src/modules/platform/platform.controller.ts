@@ -504,4 +504,30 @@ export class PlatformController {
       req.ip,
     );
   }
+
+  @ApiBearerAuth('JWT-auth')
+  @RootOnly()
+  @Get('health')
+  @ApiOperation({
+    summary: 'Detailed per-module & per-API health monitor (Root Owner Only)',
+    description:
+      'Checks every StaySphere module and lists all mapped APIs with their live status so Root Owner can see if any module or API is down.',
+  })
+  getSystemHealth(@Req() req: Request) {
+    const router = (req.app as any)?._router;
+    const routes: Array<{ method: string; path: string }> = [];
+    if (router?.stack) {
+      for (const layer of router.stack) {
+        if (layer.route?.path) {
+          const methods = Object.keys(layer.route.methods || {}).map((m) =>
+            m.toUpperCase(),
+          );
+          for (const method of methods) {
+            routes.push({ method, path: layer.route.path });
+          }
+        }
+      }
+    }
+    return this.platformService.getSystemHealth(routes);
+  }
 }

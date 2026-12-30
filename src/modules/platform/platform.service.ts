@@ -908,4 +908,66 @@ export class PlatformService {
 
     return { reset: true, userId: targetUserId };
   }
+
+  async getSystemHealth(
+    routes: Array<{ method: string; path: string }>,
+  ) {
+    const moduleChecks: Array<{
+      module: string;
+      prefix: string;
+      probeSql: string;
+    }> = [
+      { module: 'auth', prefix: '/api/v1/auth', probeSql: 'SELECT 1 FROM users LIMIT 1' },
+      { module: 'platform', prefix: '/api/v1/platform', probeSql: 'SELECT 1 FROM platform_users LIMIT 1' },
+      { module: 'tenants', prefix: '/api/v1/tenant', probeSql: 'SELECT 1 FROM tenants LIMIT 1' },
+      { module: 'roles', prefix: '/api/v1/roles', probeSql: 'SELECT 1 FROM roles LIMIT 1' },
+      { module: 'properties', prefix: '/api/v1/properties', probeSql: 'SELECT 1 FROM properties LIMIT 1' },
+      { module: 'residents', prefix: '/api/v1/residents', probeSql: 'SELECT 1 FROM residents LIMIT 1' },
+      { module: 'finance', prefix: '/api/v1/finance', probeSql: 'SELECT 1 FROM invoices LIMIT 1' },
+      { module: 'expenses', prefix: '/api/v1/expenses', probeSql: 'SELECT 1 FROM expenses LIMIT 1' },
+      { module: 'operations', prefix: '/api/v1/operations', probeSql: 'SELECT 1 FROM complaints LIMIT 1' },
+      { module: 'approvals', prefix: '/api/v1/approvals', probeSql: 'SELECT 1 FROM approval_workflows LIMIT 1' },
+      { module: 'notifications', prefix: '/api/v1/notifications', probeSql: 'SELECT 1 FROM notifications LIMIT 1' },
+      { module: 'reports', prefix: '/api/v1/reports', probeSql: 'SELECT 1 FROM announcements LIMIT 1' },
+      { module: 'files', prefix: '/api/v1/files', probeSql: 'SELECT 1 FROM attachments LIMIT 1' },
+      { module: 'metadata', prefix: '/api/v1/metadata', probeSql: 'SELECT 1' },
+    ];
+
+    const results = await Promise.all(
+      moduleChecks.map(async (chk) => {
+        const start = Date.now();
+        let status: 'up' | 'down' = 'up';
+        try {
+          await this.db.withPlatform(async (client) => {
+            await client.query(chk.probeSql);
+          });
+        } catch {
+          status = 'down';
+        }
+        const latencyMs = Date.now() - start;
+        const matchedRoutes = routes
+          .filter((r) => r.path.startsWith(chk.prefix))
+          .map((r) => ({ method: r.method, path: r.path, status }));
+
+        return {
+          module: chk.module,
+          status,
+          latencyMs,
+          endpointsCount: matchedRoutes.length,
+          endpoints: matchedRoutes,
+        };
+      }),
+    );
+
+    const downModules = results.filter((r) => r.status === 'down').map((r) => r.module);
+    return {
+      overallStatus: downModules.length === 0 ? 'up' : 'degraded',
+      checkedAt: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      totalModules: results.length,
+      downModulesCount: downModules.length,
+      downModules,
+      modules: results,
+    };
+  }
 }
