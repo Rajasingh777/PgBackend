@@ -1,0 +1,64 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+const SWAGGER_SRS_DESCRIPTION = `
+## StaySphere — SRS & ERD Architectural Rules
+
+**Product:** Multi-Tenant PG, Hostel & Rental Management SaaS (PostgreSQL 16 + NestJS)
+
+### 1. Core ERD Decisions
+- **Booking = Bed-wise:** Every bed is independently booked and allocated. \`bed_allocations\` enforces exclusion constraint (\`23P01\`) so a bed can never have two overlapping \`ACTIVE\` allocations.
+- **Separate Entities:** **Booking** (reservation) ≠ **Stay / Allocation** (actual occupancy) ≠ **Billing / Invoice** (financial obligation).
+- **Billing = Dual Scope:** Both **RESIDENT-wise** and **ROOM-wise** billing supported via \`billing_scope\`.
+- **Root Owner = Global Access + Audit:** Single logical Root Platform Owner (\`platform_users.is_root = true\`) has global access across all organizations via \`staysphere_platform\` (\`BYPASSRLS\`).
+
+### 2. Multi-Tenant Isolation & PostgreSQL RLS
+- All tenant-scoped endpoints require the \`x-tenant-id\` header (Organization UUID).
+- Every tenant query runs inside a transaction with \`SET LOCAL ROLE staysphere_app\` and \`app.tenant_id = '<tenant_uuid>'\`.
+- \`staysphere_app\` can never read \`users.password_hash\`.
+`.trim();
+
+export function configureApp(app: INestApplication): ConfigService {
+  const configService = app.get(ConfigService);
+
+  const corsOrigins = configService.get<string>('CORS_ORIGINS');
+  app.enableCors({
+    origin: corsOrigins ? corsOrigins.split(',').map((o) => o.trim()) : true,
+    credentials: true,
+  });
+  app.setGlobalPrefix('api/v1');
+
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+
+  const isProd = configService.get<string>('NODE_ENV') === 'production';
+  if (!isProd && configService.get<string>('SWAGGER_ENABLED', 'true') === 'true') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('StaySphere API')
+      .setDescription(SWAGGER_SRS_DESCRIPTION)
+      .setVersion('1.0.0')
+      .addBearerAuth(
+        {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+          description: 'Enter JWT access token',
+        },
+        'JWT-auth',
+      )
+      .build();
+
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document, {
+      swaggerOptions: { persistAuthorization: true },
+    });
+  }
+
+  return configService;
+}

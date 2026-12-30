@@ -7,10 +7,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly pool: Pool;
 
   constructor(private readonly configService: ConfigService) {
+    const useSsl =
+      this.configService.get<string>('DATABASE_SSL', 'false') === 'true';
     this.pool = new Pool({
       connectionString: this.configService.getOrThrow<string>('DATABASE_URL'),
-      max: 20,
+      max: process.env.VERCEL ? 5 : 20,
       idleTimeoutMillis: 30000,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
     });
   }
 
