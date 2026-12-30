@@ -195,11 +195,13 @@ async function run() {
   assert.equal(archived.json.data.status, 'ARCHIVED');
   pass('Property Create -> Update -> Filter -> Archive CRUD verified');
 
-  // 8. Metadata dynamic dropdowns check
-  const meta = await req('/metadata/options');
+  // 8. Metadata dynamic dropdowns check (JWT required)
+  const unauthMeta = await req('/metadata/options');
+  assert.equal(unauthMeta.status, 401);
+  const meta = await req('/metadata/options', { token: ownerToken });
   assert.equal(meta.status, 200);
   assert.ok(meta.json.data.propertyTypes.length >= 5);
-  pass('Metadata dynamic dropdowns endpoint verified');
+  pass('Metadata dynamic dropdowns JWT protection verified');
 
   console.log(`\nALL ${passed} E2E TEST CASES PASSED!`);
 }

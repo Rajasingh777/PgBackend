@@ -1,16 +1,15 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Public } from '../../common/decorators/public.decorator';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('Metadata (Dynamic Dropdowns)')
+@ApiBearerAuth('JWT-auth')
 @Controller('metadata')
 export class MetadataController {
-  @Public()
   @Get('options')
   @ApiOperation({
-    summary: 'Get all schema-backed enum & dropdown options',
+    summary: 'Get all schema-backed enum & dropdown options (JWT required)',
     description:
-      'Returns all valid PostgreSQL CHECK-constraint enum values so Frontend/Mobile dropdowns never hardcode options.',
+      'Returns all valid PostgreSQL CHECK-constraint enum values so authenticated Frontend/Mobile dropdowns never hardcode options.',
   })
   getOptions() {
     return {
