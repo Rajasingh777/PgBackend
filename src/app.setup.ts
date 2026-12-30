@@ -29,6 +29,20 @@ export function configureApp(app: INestApplication): ConfigService {
   });
   app.setGlobalPrefix('api/v1');
 
+  app.getHttpAdapter().get('/', (_req: any, res: any) => {
+    res.status(200).json({
+      success: true,
+      statusCode: 200,
+      message: 'StaySphere API is running',
+      data: {
+        service: 'staysphere-api',
+        apiBase: '/api/v1',
+        health: '/api/v1/metadata/options',
+      },
+      errors: null,
+    });
+  });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
